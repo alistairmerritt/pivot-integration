@@ -7,8 +7,8 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import selector
 
@@ -263,7 +263,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         esphome_devices = _get_esphome_devices(self.hass)
 
@@ -311,7 +311,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -347,7 +347,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
     async def async_step_options(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         if user_input is not None:
             self._pending_entry_data = {
                 CONF_DEVICE_ID: self._selected_device_id,
@@ -382,7 +382,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_banks_initial(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step 4 (initial setup only): Assign entities to banks."""
         if user_input is not None:
             for key, value in _apply_timer_banks(user_input).items():
@@ -402,7 +402,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Point this entry at a different ESPHome device, keeping everything else.
 
         Needed when the VPE is added to Home Assistant again — re-adopted in
@@ -498,7 +498,7 @@ class PivotOptionsFlow(config_entries.OptionsFlowWithReload):
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step 1: General settings."""
         if user_input is not None:
             self._pending = {
@@ -545,7 +545,7 @@ class PivotOptionsFlow(config_entries.OptionsFlowWithReload):
 
     async def async_step_banks(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Step 2: Assign entities to banks — writes directly to text entities."""
         suffix = self.config_entry.data.get(CONF_DEVICE_SUFFIX, "")
         _LOGGER.debug("async_step_banks suffix=%r", suffix)

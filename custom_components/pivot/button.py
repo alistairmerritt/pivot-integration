@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
@@ -63,7 +63,7 @@ def setup_button_event_listener(
     tts_entity: str = "",
     media_player: str = "",
     announce_enabled: bool = False,
-) -> object | None:
+) -> CALLBACK_TYPE | None:
     """Listen for VPE button press events and fire pivot_button_press on the HA bus."""
     suffix = entry.data[CONF_DEVICE_SUFFIX]
     device_id = entry.data.get(CONF_DEVICE_ID)

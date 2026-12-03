@@ -23,7 +23,10 @@ CARDS_FILE = Path(__file__).parent / "frontend" / "pivot-cards.js"
 _REGISTERED_KEY = f"{DOMAIN}_frontend_registered"
 
 
-def _file_digest(path: Path) -> str:
+def _file_digest(path: Path) -> str | None:
+    """Return a short content hash, or None if the file is missing."""
+    if not path.is_file():
+        return None
     return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
 
 
@@ -41,12 +44,13 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
         # setups (and unit tests). The integration works without the cards.
         _LOGGER.debug("Pivot: frontend not loaded; dashboard cards not registered")
         return
-    if not CARDS_FILE.is_file():
+    # File access in the executor: nothing touches the disk on the event loop.
+    digest = await hass.async_add_executor_job(_file_digest, CARDS_FILE)
+    if digest is None:
         _LOGGER.warning("Pivot: %s is missing; dashboard cards are unavailable", CARDS_FILE)
         return
 
     integration = await async_get_integration(hass, DOMAIN)
-    digest = await hass.async_add_executor_job(_file_digest, CARDS_FILE)
     await hass.http.async_register_static_paths(
         [StaticPathConfig(CARDS_URL, str(CARDS_FILE), True)]
     )

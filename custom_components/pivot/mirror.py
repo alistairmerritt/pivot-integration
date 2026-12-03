@@ -103,10 +103,13 @@ def setup_mirror_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
         for bank in range(NUM_BANKS):
             _apply_mirror_for_bank(bank)
 
-    watch_entities = []
-    for bank in range(NUM_BANKS):
-        watch_entities.append(make_entity_id("switch", suffix, f"bank_{bank + 1}_mirror_light"))
-        watch_entities.append(make_entity_id("text", suffix, f"bank_{bank + 1}_entity"))
+    # Bank entity (text) changes are handled by _on_bank_entity_change below,
+    # which also re-registers the light watchers. Listing them here too ran
+    # every reassignment twice.
+    watch_entities = [
+        make_entity_id("switch", suffix, f"bank_{bank + 1}_mirror_light")
+        for bank in range(NUM_BANKS)
+    ]
 
     unsubs.append(
         async_track_state_change_event(hass, watch_entities, _on_any_change)
