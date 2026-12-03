@@ -45,8 +45,8 @@ async def async_setup_entry(
 class PivotBankPassiveSensor(PivotEntity, BinarySensorEntity):
     """
     Binary sensor that is ON when the bank's assigned entity is a scene, script,
-    switch, input_boolean or open/close-only cover — i.e. entities where the knob
-    has no meaningful value to control. Derived automatically from the
+    switch, input_boolean, open/close-only cover or range-only thermostat — i.e.
+    entities where the knob has no meaningful value to control. Derived automatically from the
     corresponding text entity (and, for covers, the cover's own features).
     The firmware reads this to decide whether to disable the knob for this bank.
     """
@@ -98,10 +98,10 @@ class PivotBankPassiveSensor(PivotEntity, BinarySensorEntity):
             return
         self._unsub_assigned_entity()
         self._assigned_entity_id = entity_id
-        # Only covers depend on the entity's own state (its features). Watch
-        # them so the flag is right once the cover's state first appears —
-        # it may load after Pivot — or if its features change.
-        if entity_id.startswith("cover."):
+        # Covers and thermostats depend on the entity's own state (its
+        # features). Watch them so the flag is right once the state first
+        # appears — it may load after Pivot — or if the features change.
+        if entity_id.startswith(("cover.", "climate.")):
             self._unsub_assigned = async_track_state_change_event(
                 self.hass, [entity_id], self._handle_assigned_state_change
             )

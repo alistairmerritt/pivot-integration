@@ -115,6 +115,8 @@ def setup_bank_control_listener(
             assert timers is not None
             if timers.is_idle():
                 timers.sync_idle_gauge(bank_idx + 1)
+            else:
+                timers.refresh()  # a timer is on: show its time left
             return
         timer_st = hass.states.get(f"select.{suffix}_timer_state")
         if timer_st is None or timer_st.state != "idle":

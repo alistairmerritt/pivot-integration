@@ -50,10 +50,21 @@ ACTIVE = f"number.{SUFFIX}_active_bank"
 
 
 class VpeTimers(InMemoryTimerListEntity):
-    """The timer list ESPHome gives a Voice PE."""
+    """The timer list ESPHome gives a Voice PE.
+
+    Records what would be sent to the device, like ESPHome's own
+    EsphomeTimerList._async_send_event.
+    """
 
     _attr_unique_id = "aa:bb:cc:00:0f:01-timer_list"
     _attr_name = "Test VPE Timers"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: list = []
+
+    def _async_send_event(self, event) -> None:
+        self.sent.append(event)
 
 
 @dataclass
@@ -536,3 +547,80 @@ async def test_the_old_automation_issue_clears_when_they_are_switched_off(hass, 
     await rig.settle()
     # Cleared without anyone pressing anything.
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+# ── Third review ───────────────────────────────────────────────────────────
+
+
+async def test_timers_are_sent_again_when_the_voice_pe_reconnects(rig):
+    await rig.press()
+    await rig.say("set a 5 minute timer")
+    await rig.press()  # pauses the 5-minute one (it finishes first)
+    rig.timers.sent.clear()
+    # The Voice PE drops off and comes back; its switch shows it.
+    rig.hass.states.async_set(RINGING, "unavailable")
+    await rig.settle(0.1)
+    rig.hass.states.async_set(RINGING, "off")
+    await rig.settle(4)
+    sent = {(e.item.timer_id, e.item.status) for e in rig.timers.sent}
+    assert sent == {(t.timer_id, t.status) for t in rig.live}
+    assert all(e.event_type == "time_changed" for e in rig.timers.sent)
+    # And again later, in case the first went before the Voice PE took it.
+    await rig.settle(30)
+    assert len(rig.timers.sent) == 3 * len(rig.live)
+
+
+async def test_nothing_is_sent_again_without_a_reconnect(rig):
+    await rig.press()
+    rig.timers.sent.clear()
+    await rig.ring(True)
+    await rig.ring(False)
+    await rig.settle(40)
+    assert rig.timers.sent == []
+
+
+async def test_dashboard_stop_leaves_the_bank_alone(rig):
+    await rig.hass.services.async_call("number", "set_value", {"entity_id": ACTIVE, "value": 1}, blocking=True)
+    await rig.settle()
+    await rig.ring(True)
+    await rig.hass.services.async_call(DOMAIN, "timer_toggle", {"device": SUFFIX}, blocking=True)
+    await rig.settle(0.1)
+    assert rig.state(RINGING) == "off"
+    assert rig.state(ACTIVE) == "1.0"
+
+
+async def test_dashboard_switch_to_the_timer_bank_is_not_announced(hass, freezer):
+    rig = await _rig(hass, freezer, data={CONF_ANNOUNCEMENTS: True})
+    await hass.services.async_call("switch", "turn_on", {"entity_id": f"switch.{SUFFIX}_announcements"}, blocking=True)
+    await hass.services.async_call("number", "set_value", {"entity_id": ACTIVE, "value": 1}, blocking=True)
+    await rig.settle()
+    rig.speech.clear()
+    await hass.services.async_call(DOMAIN, "timer_toggle", {"device": SUFFIX}, blocking=True)
+    await rig.settle(0.1)
+    assert rig.state(ACTIVE) == "4.0"
+    assert rig.said == ["25 minute timer started."]
+
+
+async def test_a_renamed_timer_list_is_followed(rig):
+    reg = er.async_get(rig.hass)
+    reg.async_update_entity(TIMERS, new_entity_id="timer_list.kitchen_dial_timers")
+    await rig.settle()
+    await rig.press()
+    assert len(rig.live) == 1
+    assert rig.state(STATE) == "running"
+
+
+async def test_pointing_a_bank_at_the_timer_mid_countdown_shows_the_time_left(rig):
+    await rig.press()
+    await rig.settle(5 * 60)  # 20 of 25 minutes left: 80 %
+    await rig.hass.services.async_call("text", "set_value", {"entity_id": f"text.{SUFFIX}_bank_2_entity", "value": "timer"}, blocking=True)
+    await rig.hass.services.async_call("text", "set_value", {"entity_id": f"text.{SUFFIX}_bank_4_entity", "value": ""}, blocking=True)
+    await rig.settle()
+    assert float(rig.state(f"number.{SUFFIX}_bank_2_value")) == pytest.approx(80, abs=1)
+
+
+async def test_the_end_time_is_in_whole_seconds(rig):
+    rig.freezer.tick(timedelta(microseconds=123456))
+    await rig.press()
+    assert "." not in rig.state(END)
+    assert dt_util.parse_datetime(rig.state(END)) is not None

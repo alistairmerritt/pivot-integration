@@ -64,7 +64,11 @@ def _resolve(hass: HomeAssistant, call: ServiceCall):
 
 
 async def _make_active(hass: HomeAssistant, suffix: str, bank: int, context: Context) -> None:
-    """Make the timer bank the active bank, as a press on it would need."""
+    """Make the timer bank the active bank, as a press on it would need.
+
+    `context` is a Pivot sync context, so the bank's name isn't spoken on top
+    of Pivot's own "timer started" (or anything else playing).
+    """
     active_eid = f"number.{suffix}_active_bank"
     active = hass.states.get(active_eid)
     try:
@@ -86,8 +90,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def _timer_toggle(call: ServiceCall) -> None:
         entry, suffix, bank = _resolve(hass, call)
-        await _make_active(hass, suffix, bank, call.context)
-        if (timers := entry.runtime_data.timers) is not None:
+        timers = entry.runtime_data.timers
+        if timers is not None and timers.ringing():
+            # Stop the alarm where it is: switching banks first would speak
+            # the bank's name over it.
+            await timers.async_press()
+            return
+        await _make_active(hass, suffix, bank, entry.runtime_data.sync_contexts.new_context())
+        if timers is not None:
             await timers.async_press()
 
     async def _timer_cancel(call: ServiceCall) -> None:
@@ -95,7 +105,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         timers = entry.runtime_data.timers
         if timers is None or timers.shown().state not in ("running", "paused"):
             return
-        await _make_active(hass, suffix, bank, call.context)
+        await _make_active(hass, suffix, bank, entry.runtime_data.sync_contexts.new_context())
         await timers.async_cancel()
 
     hass.services.async_register(DOMAIN, SERVICE_TIMER_TOGGLE, _timer_toggle, schema=SERVICE_SCHEMA)

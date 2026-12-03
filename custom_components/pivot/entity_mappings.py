@@ -5,6 +5,7 @@ import logging
 import math
 from collections import OrderedDict
 
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.core import Context, HomeAssistant, State
 
@@ -34,11 +35,31 @@ def cover_is_open_close_only(state: State | None) -> bool:
         return False
 
 
+def climate_is_range_only(state: State | None) -> bool:
+    """Return True for a thermostat that takes only a low/high range.
+
+    Home Assistant refuses a single target temperature for it, so the knob
+    has nothing it can set. Decided, like covers, by the feature bit alone;
+    with no state or no feature attribute, answer False.
+    """
+    if state is None:
+        return False
+    features = state.attributes.get("supported_features")
+    if features is None:
+        return False
+    try:
+        return not int(features) & ClimateEntityFeature.TARGET_TEMPERATURE
+    except (TypeError, ValueError):
+        return False
+
+
 def bank_is_passive(hass: HomeAssistant, entity_id: str) -> bool:
     """Return True if the knob has no value to control for this entity."""
     domain = entity_id.split(".")[0] if "." in entity_id else ""
     if domain in PASSIVE_DOMAINS:
         return True
+    if domain == "climate":
+        return climate_is_range_only(hass.states.get(entity_id))
     return domain == "cover" and cover_is_open_close_only(hass.states.get(entity_id))
 
 
@@ -101,8 +122,8 @@ async def apply_value_to_entity(
         )
     elif domain == "climate":
         state = hass.states.get(entity_id)
-        if state is None:
-            return
+        if state is None or climate_is_range_only(state):
+            return  # a range-only thermostat takes no single temperature
         try:
             min_temp = float(state.attributes.get("min_temp", 16))
             max_temp = float(state.attributes.get("max_temp", 30))
@@ -184,7 +205,11 @@ async def sync_value_from_entity(
             synced_value = round(float(pct))
     elif domain == "climate":
         temp = state.attributes.get("temperature")
-        if temp is not None:
+        if climate_is_range_only(state):
+            # Passive bank: nothing for the knob to show. Zero keeps the ring
+            # off rather than holding the previous entity's value.
+            synced_value = 0.0
+        elif temp is not None:
             try:
                 min_temp = float(state.attributes.get("min_temp", 16))
                 max_temp = float(state.attributes.get("max_temp", 30))

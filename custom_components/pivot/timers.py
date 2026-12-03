@@ -20,6 +20,7 @@ what the dial needs on top:
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import re
 import time
@@ -38,7 +39,7 @@ from homeassistant.components.timer_list import (
     async_get_timer_list_entity,
     entity_became_available,
 )
-from homeassistant.const import EVENT_STATE_CHANGED
+from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -89,6 +90,10 @@ GAUGE_INTERVAL = timedelta(seconds=30)
 KNOB_SETTLE_SECS = 1.5
 # Home Assistant shows Pivot firmware's version as "0.0.35 (ESPHome 2026.11.2)".
 _VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)\.(\d+)")
+# After the Voice PE reconnects, its timers are sent to it again at these
+# delays: it only takes them once Home Assistant's voice connection to it is
+# back, and drops its old copies at that moment (firmware 0.0.36+).
+RESEND_DELAYS: tuple[float, ...] = (3.0, 10.0, 30.0)
 # Fired when automations are reloaded (homeassistant.components.automation).
 EVENT_AUTOMATION_RELOADED = "automation_reloaded"
 
@@ -183,6 +188,7 @@ class PivotTimer:
         self._ringing_id: str | None = None
         self._expiry: dict[str, CALLBACK_TYPE] = {}
         self._refresh_later: CALLBACK_TYPE | None = None
+        self._resends: list[CALLBACK_TYPE] = []
         self._ended_at = 0.0
         self._lock = asyncio.Lock()
 
@@ -259,6 +265,7 @@ class PivotTimer:
             self._detach,
             self._cancel_expiries,
             self._cancel_refresh_later,
+            self._cancel_resends,
         ])
         return self._unsubs
 
@@ -292,8 +299,10 @@ class PivotTimer:
     @callback
     def _on_registry_updated(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
         entity_id = event.data.get("entity_id")
-        if entity_id in (self._entity_id, self._ringing_id):
-            self._attach()  # ours changed or went away
+        old_entity_id = event.data.get("old_entity_id")
+        ours = (self._entity_id, self._ringing_id)
+        if entity_id in ours or (old_entity_id is not None and old_entity_id in ours):
+            self._attach()  # ours changed, was renamed, or went away
             return
         if self._entity_id is not None and self._ringing_id is not None:
             return
@@ -343,7 +352,42 @@ class PivotTimer:
         new = event.data["new_state"]
         if old is not None and old.state == "on" and (new is None or new.state != "on"):
             self._ended_at = time.monotonic()
+        # The switch is the Voice PE's: back from unavailable means the Voice
+        # PE has reconnected (or restarted) and needs its timers again.
+        if (
+            new is not None and new.state != STATE_UNAVAILABLE
+            and (old is None or old.state == STATE_UNAVAILABLE)
+        ):
+            self._schedule_resends()
         self.refresh()
+
+    @callback
+    def _schedule_resends(self) -> None:
+        self._cancel_resends()
+        for delay in RESEND_DELAYS:
+            self._resends.append(async_call_later(self.hass, delay, self._resend))
+
+    @callback
+    def _cancel_resends(self) -> None:
+        while self._resends:
+            self._resends.pop()()
+
+    @callback
+    def _resend(self, _now=None) -> None:
+        """Send the Voice PE its running and paused timers again.
+
+        Home Assistant only sends a timer change as it happens, so a Voice PE
+        that was away misses them. Its timer list entity sends a timer the
+        way it sends any change; nothing in Home Assistant changes, and no
+        automation trigger fires. Skipped if that entity can't do it.
+        """
+        timer_list = self._list()
+        send = getattr(timer_list, "_async_send_event", None)
+        if timer_list is None or not callable(send):
+            return
+        for timer in timer_list.timers:
+            if timer.status in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
+                send(TimerListEvent(TimerListEventType.TIME_CHANGED, copy.copy(timer)))
 
     # ── Timer list events ────────────────────────────────────────────────
 
@@ -458,7 +502,8 @@ class PivotTimer:
         if shown.timer is None:
             end = ""
         elif shown.state == "running" and shown.timer.finishes_at is not None:
-            end = dt_util.as_local(shown.timer.finishes_at).isoformat()
+            # Whole seconds: every browser reads that, some not microseconds.
+            end = dt_util.as_local(shown.timer.finishes_at).replace(microsecond=0).isoformat()
         else:
             end = f"P{int(shown.timer.remaining_at(now).total_seconds())}"
 
@@ -597,12 +642,14 @@ class PivotTimer:
             await self._press()
 
     async def _press(self) -> None:
-        if not self.check_old_automations() or (timer_list := self._list()) is None:
+        if not self.check_old_automations():
             return
         if self.ringing():
             # The firmware stops the alarm itself on a press; a dashboard
             # press stops it here.
             await self._safe_call("switch", "turn_off", {"entity_id": self._ringing_id})
+            return
+        if (timer_list := self._list()) is None:
             return
         shown = self.shown()
         target = {"entity_id": timer_list.entity_id}

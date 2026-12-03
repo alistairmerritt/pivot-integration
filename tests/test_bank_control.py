@@ -287,3 +287,48 @@ async def test_no_catch_up_without_a_skipped_change(hass, setup_pivot, freezer):
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert [e for e in writes if e.data["entity_id"] == gauge][-1].data["new_state"].state == "40.0"
+
+
+async def test_a_range_only_thermostat_bank_is_passive(hass, setup_pivot):
+    """Home Assistant refuses a single temperature for it: don't send one."""
+    from homeassistant.components.climate import ClimateEntityFeature
+
+    hass.states.async_set("climate.hall", "heat_cool", {
+        "supported_features": int(ClimateEntityFeature.TARGET_TEMPERATURE_RANGE),
+        "target_temp_low": 19, "target_temp_high": 24, "min_temp": 7, "max_temp": 35,
+    })
+    gauge = f"number.{SUFFIX}_bank_1_value"
+    await hass.services.async_call("number", "set_value", {"entity_id": gauge, "value": 60}, blocking=True)
+    await _assign_bank(hass, 1, "climate.hall")
+    await _control_mode(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(f"binary_sensor.{SUFFIX}_bank_1_passive").state == "on"
+    # The previous value doesn't linger on the ring.
+    assert float(hass.states.get(gauge).state) == 0
+    calls = async_mock_service(hass, "climate", "set_temperature")
+    await hass.services.async_call("number", "set_value", {"entity_id": gauge, "value": 40}, blocking=True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert calls == []
+
+
+async def test_a_thermostat_with_a_single_target_still_follows_the_knob(hass, setup_pivot, freezer):
+    from homeassistant.components.climate import ClimateEntityFeature
+
+    hass.states.async_set("climate.lounge", "heat", {
+        "supported_features": int(ClimateEntityFeature.TARGET_TEMPERATURE),
+        "temperature": 20, "min_temp": 10, "max_temp": 30, "target_temp_step": 0.5,
+    })
+    await _assign_bank(hass, 1, "climate.lounge")
+    await _control_mode(hass, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.get(f"binary_sensor.{SUFFIX}_bank_1_passive").state == "off"
+    calls = async_mock_service(hass, "climate", "set_temperature")
+    # Assigning it synced the gauge to its 20° (50 %); the knob moves it to 75 %.
+    assert float(hass.states.get(f"number.{SUFFIX}_bank_1_value").state) == 50
+    await hass.services.async_call("number", "set_value", {"entity_id": f"number.{SUFFIX}_bank_1_value", "value": 75}, blocking=True)
+    await hass.async_block_till_done()
+    # Climate commands are sent once the knob settles (0.4 s).
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [c.data for c in calls] == [{"entity_id": "climate.lounge", "temperature": 25.0}]
