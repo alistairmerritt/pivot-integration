@@ -1,5 +1,4 @@
 """Tests for the dashboard-card delivery and the timer services."""
-from unittest.mock import patch
 
 import pytest
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
@@ -60,7 +59,6 @@ async def pivot_with_timer(hass):
         ("select", "timer_state"),
         ("number", "timer_duration"),
         ("text", "timer_end"),
-        ("text", "timer_restore_show_value"),
     ):
         reg.async_get_or_create(
             platform, DOMAIN, f"pivot_{SUFFIX}_{key}",
@@ -77,31 +75,21 @@ async def pivot_with_timer(hass):
     return entry
 
 
-def _capture_presses(hass):
-    events = []
-    hass.bus.async_listen("pivot_button_press", lambda e: events.append(e))
-    return events
-
-
-async def test_timer_toggle_activates_bank_and_presses(hass, pivot_with_timer):
-    events = _capture_presses(hass)
+async def test_timer_toggle_makes_the_timer_bank_active(hass, pivot_with_timer):
+    presses = []
+    hass.bus.async_listen("pivot_button_press", presses.append)
     await hass.services.async_call(DOMAIN, "timer_toggle", {"device": SUFFIX}, blocking=True)
     await hass.async_block_till_done()
-
     assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 4
-    assert len(events) == 1
-    assert events[0].data == {
-        "suffix": SUFFIX, "bank": 4, "press_type": "single_press",
-        "bank_entity": "timer", "control_mode": True,
-    }
+    # It acts on the timer directly now (see test_timers.py), not through a
+    # pretend button press for a blueprint to pick up.
+    assert presses == []
 
 
 async def test_timer_toggle_explicit_bank(hass, pivot_with_timer):
-    events = _capture_presses(hass)
     await hass.services.async_call(DOMAIN, "timer_toggle", {"device": SUFFIX, "bank": 2}, blocking=True)
     await hass.async_block_till_done()
     assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 2
-    assert events[0].data["bank"] == 2
 
 
 async def test_timer_toggle_rejects_unknown_device(hass, pivot_with_timer):
@@ -115,75 +103,10 @@ async def test_timer_toggle_rejects_device_without_timer_bank(hass, setup_pivot)
 
 
 async def test_timer_cancel_does_nothing_when_idle(hass, pivot_with_timer):
-    events = _capture_presses(hass)
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": f"number.{SUFFIX}_active_bank", "value": 1}, blocking=True,
+    )
     await hass.services.async_call(DOMAIN, "timer_cancel", {"device": SUFFIX}, blocking=True)
     await hass.async_block_till_done()
-    assert events == []
-
-
-async def _start_fake_timer(hass, restore_show_value: str) -> None:
-    async def call(domain, service, data):
-        await hass.services.async_call(domain, service, data, blocking=True)
-
-    await call("text", "set_value", {"entity_id": f"text.{SUFFIX}_timer_end", "value": "2030-01-01T00:00:00+00:00"})
-    await call("select", "select_option", {"entity_id": f"select.{SUFFIX}_timer_state", "option": "running"})
-    await call("switch", "turn_on", {"entity_id": f"switch.{SUFFIX}_show_control_value"})
-    await call("switch", "turn_off", {"entity_id": f"switch.{SUFFIX}_dim_when_idle"})
-    await call("text", "set_value", {"entity_id": f"text.{SUFFIX}_timer_restore_show_value", "value": restore_show_value})
-    await hass.async_block_till_done()
-
-
-async def test_timer_cancel_presses_long_and_falls_back(hass, pivot_with_timer):
-    """No blueprint answers the long press here, so the service resets the timer itself."""
-    await _start_fake_timer(hass, restore_show_value="off")
-    events = _capture_presses(hass)
-
-    with patch.object(services, "CANCEL_FALLBACK_SECS", 0.2):
-        await hass.services.async_call(DOMAIN, "timer_cancel", {"device": SUFFIX}, blocking=True)
-        await hass.async_block_till_done()
-
-    assert [e.data["press_type"] for e in events] == ["long_press"]
-    assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 4
-    assert hass.states.get(f"select.{SUFFIX}_timer_state").state == "idle"
-    assert hass.states.get(f"text.{SUFFIX}_timer_end").state == ""
-    assert hass.states.get(f"switch.{SUFFIX}_dim_when_idle").state == "on"
-    assert hass.states.get(f"switch.{SUFFIX}_show_control_value").state == "off"
-    assert hass.states.get(f"text.{SUFFIX}_timer_restore_show_value").state == ""
-
-
-async def test_timer_cancel_fallback_puts_dim_back(hass, pivot_with_timer):
-    """Dim LEDs When Idle goes back to the value saved at the start, not always on."""
-    await _start_fake_timer(hass, restore_show_value="off")
-    await hass.services.async_call(
-        "text", "set_value", {"entity_id": f"text.{SUFFIX}_timer_restore_dim", "value": "off"}, blocking=True,
-    )
-
-    with patch.object(services, "CANCEL_FALLBACK_SECS", 0.2):
-        await hass.services.async_call(DOMAIN, "timer_cancel", {"device": SUFFIX}, blocking=True)
-        await hass.async_block_till_done()
-
-    assert hass.states.get(f"select.{SUFFIX}_timer_state").state == "idle"
-    assert hass.states.get(f"switch.{SUFFIX}_dim_when_idle").state == "off"
-    assert hass.states.get(f"text.{SUFFIX}_timer_restore_dim").state == ""
-
-
-async def test_timer_cancel_leaves_blueprint_result_alone(hass, pivot_with_timer):
-    """When the blueprint resets the timer itself, the fallback does nothing more."""
-    await _start_fake_timer(hass, restore_show_value="on")
-
-    async def _blueprint_stand_in(event):
-        if event.data["press_type"] == "long_press":
-            await hass.services.async_call(
-                "select", "select_option",
-                {"entity_id": f"select.{SUFFIX}_timer_state", "option": "idle"}, blocking=True,
-            )
-
-    hass.bus.async_listen("pivot_button_press", _blueprint_stand_in)
-    with patch.object(services, "CANCEL_FALLBACK_SECS", 0.2):
-        await hass.services.async_call(DOMAIN, "timer_cancel", {"device": SUFFIX}, blocking=True)
-        await hass.async_block_till_done()
-
-    assert hass.states.get(f"select.{SUFFIX}_timer_state").state == "idle"
-    # The fallback never ran, so the fields only it would clear are untouched.
-    assert hass.states.get(f"text.{SUFFIX}_timer_end").state != ""
-    assert hass.states.get(f"switch.{SUFFIX}_show_control_value").state == "on"
+    # Nothing to cancel, so it doesn't even switch the dial to the timer bank.
+    assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 1

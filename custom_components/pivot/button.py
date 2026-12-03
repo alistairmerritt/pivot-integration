@@ -15,6 +15,7 @@ from .const import (
     CONF_DEVICE_SUFFIX,
     CONF_ESPHOME_DEVICE_NAME,
 )
+from .timers import PivotTimer
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ def setup_button_event_listener(
     tts_entity: str = "",
     media_player: str = "",
     announce_enabled: bool = False,
+    timers: PivotTimer | None = None,
 ) -> CALLBACK_TYPE | None:
     """Listen for VPE button press events and fire pivot_button_press on the HA bus."""
     suffix = entry.data[CONF_DEVICE_SUFFIX]
@@ -149,7 +151,19 @@ def setup_button_event_listener(
             suffix, press_type, control_mode, bank_idx + 1, bank_entity or "(none)",
         )
 
-        if press_type == "single_press" and control_mode and bank_entity:
+        if bank_entity == "timer" and control_mode and timers is not None:
+            # The timer bank: press to start, pause or resume; hold to cancel.
+            # (A press while the alarm rings never gets here: the firmware
+            # stops the alarm and sends no event.)
+            if press_type == "single_press":
+                entry.async_create_background_task(
+                    hass, timers.async_press(), name="pivot_timer_press"
+                )
+            elif press_type == "long_press":
+                entry.async_create_background_task(
+                    hass, timers.async_cancel(), name="pivot_timer_cancel"
+                )
+        elif press_type == "single_press" and control_mode and bank_entity:
             entry.async_create_background_task(
                 hass, do_bank_toggle(hass, suffix, bank_entity),
                 name="pivot_bank_toggle",

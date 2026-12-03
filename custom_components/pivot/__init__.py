@@ -7,23 +7,23 @@ from dataclasses import dataclass, field
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from .bank_control import setup_bank_control_listener
-from .blueprints import install_blueprints
 from .button import setup_button_event_listener
 from .cards import async_register_frontend
 from .const import (
     CONF_ANNOUNCEMENTS,
     CONF_DEVICE_SUFFIX,
     CONF_FRIENDLY_NAME,
-    CONF_MANAGEMENT_MODE,
     CONF_MEDIA_PLAYER_ENTITY,
     CONF_TTS_ENTITY,
     DOMAIN,
-    MANAGEMENT_BLUEPRINTS,
     NUM_BANKS,
+    RETIRED_ENTITY_KEYS,
+    entity_unique_id,
     option_or_data,
 )
 from .const import (
@@ -39,7 +39,7 @@ from .entity_mappings import (
 from .link_check import link_issue_id, setup_link_check
 from .mirror import setup_mirror_listeners
 from .services import async_setup_services
-from .timer_due import setup_timer_due
+from .timers import PivotTimer, legacy_issue_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +58,8 @@ class PivotRuntimeData:
     announce_cancels: dict[int, CALLBACK_TYPE] = field(default_factory=dict)
     # Context IDs of Pivot-initiated sync writes (loop prevention).
     sync_contexts: SyncContextTracker = field(default_factory=SyncContextTracker)
+    # The Pivot timer, run on the Voice PE's Home Assistant timer list.
+    timers: PivotTimer | None = None
 
 
 PivotConfigEntry = ConfigEntry[PivotRuntimeData]
@@ -86,13 +88,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
     data = PivotRuntimeData()
     entry.runtime_data = data
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
     suffix = entry.data[CONF_DEVICE_SUFFIX]
+    _remove_retired_entities(hass, suffix)
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     friendly_name = entry.data[CONF_FRIENDLY_NAME]
 
-    # Write configured TTS and media player entity IDs to their text entities so
-    # the Announce and Timer blueprints can read them without needing manual input.
+    # Write the configured TTS and media player entity IDs to their text
+    # entities, so your own automations can use the same speaker.
     _tts = option_or_data(entry, CONF_TTS_ENTITY)
     _mp = option_or_data(entry, CONF_MEDIA_PLAYER_ENTITY)
     _announce_enabled = bool(
@@ -147,6 +150,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
             entry, data={k: v for k, v in entry.data.items() if k not in _seed_keys}
         )
 
+    # The Pivot timer, on the Voice PE's own Home Assistant timer list.
+    data.timers = PivotTimer(hass, entry, data.sync_contexts, _tts, _mp)
+    data.unsubs.extend(data.timers.async_setup())
+
     data.unsubs.extend(setup_bank_control_listener(
         hass, entry,
         sync_contexts=data.sync_contexts,
@@ -154,6 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
         media_player=_mp,
         announce_enabled=_announce_enabled,
         announce_cancels=data.announce_cancels,
+        timers=data.timers,
     ))
 
     unsub_button = setup_button_event_listener(
@@ -161,6 +169,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
         tts_entity=_tts,
         media_player=_mp,
         announce_enabled=_announce_enabled,
+        timers=data.timers,
     )
     if unsub_button:
         data.unsubs.append(unsub_button)
@@ -207,21 +216,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
     # subscription alone cannot guarantee delivery across HA restarts.
     data.unsubs.extend(setup_device_sync(hass, entry))
 
-    # Fire pivot_timer_due at a running timer's exact end, so the Timer
-    # Control blueprint rings on time rather than on its next 30 s update.
-    data.unsubs.extend(setup_timer_due(hass, entry))
-
-    management_mode = (
-        entry.options.get(CONF_MANAGEMENT_MODE)
-        or entry.data.get(CONF_MANAGEMENT_MODE)
-        or MANAGEMENT_BLUEPRINTS
-    )
-
-    if management_mode == MANAGEMENT_BLUEPRINTS:
-        await install_blueprints(hass, entry)
-
-    _LOGGER.info("Pivot: set up '%s' (suffix: %s, mode: %s)", friendly_name, suffix, management_mode)
+    _LOGGER.info("Pivot: set up '%s' (suffix: %s)", friendly_name, suffix)
     return True
+
+
+def _remove_retired_entities(hass: HomeAssistant, suffix: str) -> None:
+    """Drop registry entries for entities Pivot no longer creates."""
+    ent_reg = er.async_get(hass)
+    for platform, key in RETIRED_ENTITY_KEYS:
+        entity_id = ent_reg.async_get_entity_id(platform, DOMAIN, entity_unique_id(suffix, key))
+        if entity_id is not None:
+            ent_reg.async_remove(entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> bool:
@@ -240,3 +245,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> bo
 async def async_remove_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> None:
     """Clean up when a Pivot config entry is deleted."""
     ir.async_delete_issue(hass, DOMAIN, link_issue_id(entry))
+    ir.async_delete_issue(hass, DOMAIN, legacy_issue_id(entry))

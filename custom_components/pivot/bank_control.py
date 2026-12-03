@@ -17,6 +17,7 @@ from .entity_mappings import (
     bank_value_held_at_zero,
     sync_value_from_entity,
 )
+from .timers import PivotTimer, old_timer_automations
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ def setup_bank_control_listener(
     media_player: str = "",
     announce_enabled: bool = False,
     announce_cancels: dict[int, CALLBACK_TYPE] | None = None,
+    timers: PivotTimer | None = None,
 ) -> list:
     """Register state change listeners for bank control and sync.
 
@@ -76,14 +78,44 @@ def setup_bank_control_listener(
     # Replaced on every knob tick and fired once the knob settles.
     _apply_debounce_cancels: dict[int, CALLBACK_TYPE] = {}
 
+    def _pivot_runs_timer() -> bool:
+        """True when Pivot runs the timer (on the Voice PE's timer list).
+
+        False only while old Pivot timer automations are still switched on:
+        they run it then, as they used to, until a Repairs issue gets them
+        removed.
+        """
+        return timers is not None and timers.available and not old_timer_automations(hass)
+
+    # Pending "N minute timer. Press to start." while the knob is turning.
+    _duration_announce: list[CALLBACK_TYPE] = []
+
+    @callback
+    def _announce_duration_later(minutes: int) -> None:
+        while _duration_announce:
+            _duration_announce.pop()()
+
+        @callback
+        def _fire(_now=None) -> None:
+            _duration_announce.clear()
+            if timers is not None and timers.is_idle():
+                timers.announce_duration(minutes)
+
+        _duration_announce.append(async_call_later(hass, 0.6, _fire))
+
     @callback
     def _sync_timer_gauge(bank_idx: int) -> None:
         """Show the idle timer's duration on a timer bank's gauge.
 
         Written with a tracked context, so the knob listener does not read it
-        back as a new duration. Nothing to show while the timer is running:
-        the Timer Control blueprint drives the gauge then.
+        back as a new duration. Nothing to show while a timer is running: the
+        gauge follows the timer then.
         """
+        if _pivot_runs_timer():
+            assert timers is not None
+            if timers.is_idle():
+                timers.sync_idle_gauge(bank_idx + 1)
+            return
         timer_st = hass.states.get(f"select.{suffix}_timer_state")
         if timer_st is None or timer_st.state != "idle":
             return
@@ -107,6 +139,22 @@ def setup_bank_control_listener(
                 blocking=False,
             ),
             name="pivot_sync_gauge",
+        )
+
+    def _legacy_timer_idle(new_state) -> bool:
+        """Idle check while old timer automations run the timer.
+
+        A timer reset empties the gauge, and read as a knob turn that 0 became
+        a 1-minute duration. The timer must have been idle when this value
+        was WRITTEN, and a gauge written by the run that set the timer idle
+        is that run's reset, not someone turning the knob.
+        """
+        timer_st = hass.states.get(f"select.{suffix}_timer_state")
+        if timer_st is None or timer_st.state != "idle":
+            return False
+        return not (
+            timer_st.last_changed >= new_state.last_changed
+            or timer_st.context.id == new_state.context.id
         )
 
     @callback
@@ -157,24 +205,12 @@ def setup_bank_control_listener(
 
         # Timer bank: map knob value (0-100) to timer_duration when idle
         if bank_entity == "timer":
-            timer_state_id = f"select.{suffix}_timer_state"
-            timer_st = hass.states.get(timer_state_id)
-            if timer_st is None or timer_st.state != "idle":
-                return  # Knob does nothing while running/paused
-            # A timer reset empties the gauge, and read as a knob turn that 0
-            # became a 1-minute duration. Two checks, for either order:
-            # - The timer must have been idle when this value was WRITTEN, not
-            #   just now. Home Assistant hands over an event fired while
-            #   another is being handled only after that one finishes, so a
-            #   cancel run from a button press empties the gauge, sets the
-            #   timer idle, and only then does this listener hear the gauge.
-            # - A gauge written by the same run that set the timer idle is
-            #   that run's reset (blueprints imported before 0.0.95 set idle
-            #   first), not someone turning the knob.
-            if (
-                timer_st.last_changed >= new_state.last_changed
-                or timer_st.context.id == new_state.context.id
-            ):
+            runs_timer = _pivot_runs_timer()
+            if runs_timer:
+                assert timers is not None
+                if not timers.is_idle():
+                    return  # The knob does nothing while a timer runs, is paused or rings
+            elif not _legacy_timer_idle(new_state):
                 return
             duration_eid = f"number.{suffix}_timer_duration"
             dur_st = hass.states.get(duration_eid)
@@ -201,6 +237,8 @@ def setup_bank_control_listener(
                 "pivot_timer_duration_set",
                 {"suffix": suffix, "bank": bank_idx + 1, "duration": duration},
             )
+            if runs_timer:
+                _announce_duration_later(duration)
             return
 
         if "." not in bank_entity:
@@ -559,6 +597,8 @@ def setup_bank_control_listener(
         while _apply_debounce_cancels:
             _, cancel = _apply_debounce_cancels.popitem()
             cancel()
+        while _duration_announce:
+            _duration_announce.pop()()
         while _catch_up_cancels:
             _, cancel = _catch_up_cancels.popitem()
             cancel()

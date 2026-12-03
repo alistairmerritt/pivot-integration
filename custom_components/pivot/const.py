@@ -17,6 +17,7 @@ CONF_ANNOUNCEMENTS = "announcements"   # bool — enable/disable all spoken anno
 CONF_TTS_ENTITY = "tts_entity"         # kept for migration compat
 CONF_MEDIA_PLAYER_ENTITY = "media_player_entity"  # kept for migration compat
 CONF_MANAGEMENT_MODE = "management_mode"  # "managed" | "blueprints" | "neither"
+CONF_TIMER_SWITCH_BANK = "timer_switch_bank"  # bool — switch to the timer bank when a timer starts
 
 # Management mode values
 MANAGEMENT_BLUEPRINTS = "blueprints"
@@ -251,8 +252,8 @@ def get_text_definitions(suffix: str) -> list[dict]:
 def get_config_text_definitions(suffix: str) -> list[dict]:
     """Text entities storing the configured TTS and media player entity IDs.
 
-    Written from the config entry on every setup/reload so the Announce and
-    Timer blueprints can read them without needing TTS/media player as inputs.
+    Written from the config entry on every setup/reload so the user's own
+    automations can use the same TTS service and speaker.
     """
     return [
         {
@@ -338,7 +339,7 @@ def get_configured_color_text_definitions(suffix: str) -> list[dict]:
 
 
 def get_timer_number_definitions(suffix: str) -> list[dict]:
-    """Timer duration number entity (disabled by default)."""
+    """Timer duration: what the knob sets on the timer bank, in minutes."""
     return [
         {
             "platform": "number",
@@ -353,13 +354,12 @@ def get_timer_number_definitions(suffix: str) -> list[dict]:
             "unit": "min",
             "initial": 25.0,
             "mode": "box",
-            "entity_registry_enabled_default": False,
         }
     ]
 
 
 def get_timer_select_definitions(suffix: str) -> list[dict]:
-    """Timer state select entity (disabled by default)."""
+    """Timer state, kept up to date by Pivot from the Voice PE's timers."""
     return [
         {
             "platform": "select",
@@ -370,20 +370,15 @@ def get_timer_select_definitions(suffix: str) -> list[dict]:
             "icon": "mdi:timer",
             "options": ["idle", "running", "paused", "alerting"],
             "initial": "idle",
-            "entity_registry_enabled_default": False,
         }
     ]
 
 
 def get_timer_text_definitions(suffix: str) -> list[dict]:
-    """
-    Timer text entities, written only by the timer blueprints.
+    """Timer end, kept up to date by Pivot from the Voice PE's timers.
 
-    timer_end (disabled by default) stores the ISO-8601 end timestamp while
-    the timer is running, "P{seconds}" of remaining time while paused, or ""
-    when idle. The two restore entities hold Show Control Value and Dim LEDs
-    When Idle as they were when the timer started, so they can be put back
-    when it ends. They are enabled by default so that works without setup.
+    The ISO 8601 end time while a timer runs, "P{seconds}" left while it is
+    paused, or "" when no timer is running.
     """
     return [
         {
@@ -395,31 +390,16 @@ def get_timer_text_definitions(suffix: str) -> list[dict]:
             "icon": "mdi:timer-outline",
             "initial": "",
             "max_length": 50,
-            "entity_registry_enabled_default": False,
-        },
-        {
-            "platform": "text",
-            "key": "timer_restore_show_value",
-            "unique_id": entity_unique_id(suffix, "timer_restore_show_value"),
-            "entity_id": entity_id("text", suffix, "timer_restore_show_value"),
-            "name": "Timer Restore Show Value",
-            "icon": "mdi:restore",
-            "initial": "",
-            "max_length": 3,
-            "entity_category": "diagnostic",
-        },
-        {
-            "platform": "text",
-            "key": "timer_restore_dim",
-            "unique_id": entity_unique_id(suffix, "timer_restore_dim"),
-            "entity_id": entity_id("text", suffix, "timer_restore_dim"),
-            "name": "Timer Restore Dim",
-            "icon": "mdi:restore",
-            "initial": "",
-            "max_length": 3,
-            "entity_category": "diagnostic",
         },
     ]
+
+
+# Entities earlier releases created and this one no longer does. Removed from
+# the entity registry on setup so they don't linger as unavailable.
+RETIRED_ENTITY_KEYS: tuple[tuple[str, str], ...] = (
+    ("text", "timer_restore_show_value"),
+    ("text", "timer_restore_dim"),
+)
 
 
 def get_light_definitions(suffix: str) -> list[dict]:

@@ -1,6 +1,6 @@
 // <pivot-bank-card>: one Pivot bank, drawn like the pivot_banks button-card template.
 import { css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
-import { callService, hasService, haptic, moreInfo, throttle, toggleEntity } from '../actions';
+import { callService, haptic, moreInfo, throttle, toggleEntity } from '../actions';
 import { NUM_BANKS, TIMER_DOCS_URL, deviceIds, type BankChoice } from '../const';
 import { ICONS, icon } from '../icons';
 import {
@@ -347,7 +347,7 @@ export class PivotBankCard extends PivotCardBase<BankCardConfig> {
       ids.activeBank, ids.toggle('control_mode'), ids.toggle('mute_announcements'),
       ids.timerState, ids.timerDuration, ids.timerEnd,
       bound && bound.includes('.') ? bound : undefined,
-      this._silentEntity, 'script.pivot_timer_toggle',
+      this._silentEntity,
     ];
   }
 
@@ -624,24 +624,13 @@ export class PivotBankCard extends PivotCardBase<BankCardConfig> {
   private async _timerToggle(bank: BankView): Promise<boolean> {
     const device = this.device;
     if (!this.hass || !device) return false;
-    if (hasService(this.hass, 'pivot', 'timer_toggle')) {
-      return callService(this, this.hass, 'pivot', 'timer_toggle', { device: device.suffix, bank: bank.n });
-    }
-    // Pivot older than 0.0.93: the script made from the Timer Toggle blueprint.
-    return callService(this, this.hass, 'script', 'turn_on', {
-      entity_id: 'script.pivot_timer_toggle',
-      variables: { device_suffix: device.suffix, bank: bank.n },
-    });
+    return callService(this, this.hass, 'pivot', 'timer_toggle', { device: device.suffix, bank: bank.n });
   }
 
   private _timerCancel(bank: BankView): void {
     const device = this.device;
     if (!this.hass || !device) return;
-    if (hasService(this.hass, 'pivot', 'timer_cancel')) {
-      callService(this, this.hass, 'pivot', 'timer_cancel', { device: device.suffix, bank: bank.n });
-      return;
-    }
-    callService(this, this.hass, 'select', 'select_option', { entity_id: deviceIds(device.suffix).timerState, option: 'idle' });
+    callService(this, this.hass, 'pivot', 'timer_cancel', { device: device.suffix, bank: bank.n });
   }
 
   /** Dismiss, then start the same timer again once the blueprint allows it. */

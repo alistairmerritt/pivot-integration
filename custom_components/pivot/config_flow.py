@@ -21,6 +21,7 @@ from .const import (
     CONF_FRIENDLY_NAME,
     CONF_MANAGEMENT_MODE,
     CONF_MEDIA_PLAYER_ENTITY,
+    CONF_TIMER_SWITCH_BANK,
     CONF_TTS_ENTITY,
     DOMAIN,
     MANAGEMENT_BLUEPRINTS,
@@ -506,6 +507,7 @@ class PivotOptionsFlow(config_entries.OptionsFlowWithReload):
                 CONF_TTS_ENTITY: user_input.get(CONF_TTS_ENTITY) or "",
                 CONF_MEDIA_PLAYER_ENTITY: user_input.get(CONF_MEDIA_PLAYER_ENTITY) or "",
                 CONF_MANAGEMENT_MODE: MANAGEMENT_BLUEPRINTS,
+                CONF_TIMER_SWITCH_BANK: bool(user_input.get(CONF_TIMER_SWITCH_BANK, False)),
             }
             return await self.async_step_banks()
 
@@ -537,6 +539,10 @@ class PivotOptionsFlow(config_entries.OptionsFlowWithReload):
         else:
             schema_fields[vol.Optional(CONF_MEDIA_PLAYER_ENTITY)] = mp_sel
         schema_fields[vol.Optional(CONF_ANNOUNCEMENTS, default=current_ann)] = selector.BooleanSelector()
+        schema_fields[vol.Optional(
+            CONF_TIMER_SWITCH_BANK,
+            default=bool(self.config_entry.options.get(CONF_TIMER_SWITCH_BANK, False)),
+        )] = selector.BooleanSelector()
 
         return self.async_show_form(
             step_id="init",

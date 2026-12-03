@@ -73,17 +73,19 @@
   "options": {
     "step": {
       "init": {
-        "title": "Announcement settings",
+        "title": "Announcements and timer",
         "description": "Configure spoken announcements. When enabled, Pivot announces the bank name on bank change and re-announces the assigned entity on triple press. Per-bank value announcements are controlled separately via the Announce Value switches.",
         "data": {
           "tts_entity": "TTS entity",
           "media_player_entity": "Media player",
-          "announcements": "Enable system announcements"
+          "announcements": "Enable system announcements",
+          "timer_switch_bank": "Switch to the timer bank when a timer starts"
         },
         "data_description": {
-          "tts_entity": "Used for bank change announcements, triple-press re-announcements, and value announcements. Also shared with the Timer blueprint automatically.",
+          "tts_entity": "Used for bank change announcements, triple-press re-announcements, value announcements and the timer.",
           "media_player_entity": "The speaker used for all spoken announcements.",
-          "announcements": "When on, Pivot announces the bank name when you switch banks and re-announces the assigned entity on triple press. Requires TTS and media player to be configured. Per-bank value announcements are controlled separately via the Announce Value switches."
+          "announcements": "When on, Pivot announces the bank name when you switch banks and re-announces the assigned entity on triple press. Requires TTS and media player to be configured. Per-bank value announcements are controlled separately via the Announce Value switches.",
+          "timer_switch_bank": "When on, the dial switches to the timer bank whenever a timer starts, however it was started (dial, voice or dashboard), so the countdown is in front of you. The ring shows a running timer on any bank either way."
         }
       },
       "banks": {
@@ -106,6 +108,10 @@
     "button_unreachable": {
       "title": "Pivot can't hear the button on {name}",
       "description": "Button presses on **{name}** aren't reaching Pivot: the Pivot entry is linked to a copy of the device whose button is missing or unavailable, even though the device itself may be working normally (the knob can still work). This usually happens when the VPE is added to Home Assistant again — for example after re-adopting it in ESPHome.\n\nTo fix it, go to **Settings → Devices & services → Pivot**, open the menu (⋮) on **{name}**, choose **Reconfigure**, and pick the device whose button is available. Your bank assignments and settings are kept.\n\nThis message clears itself once the button can be heard again."
+    },
+    "old_timer_automations": {
+      "title": "Remove the old Pivot timer automations",
+      "description": "Pivot now runs the timer itself, on the Voice PE's own Home Assistant timers, so the automations made from the **Pivot - Timer Control** and **Pivot - Timer - Voice** blueprints are no longer needed. While they are switched on they would act on every press and voice command alongside Pivot, so Pivot leaves the timer to them until they are gone.\n\nDelete these automations under **Settings → Automations & scenes**: {automations}. You can then delete the two blueprints too.\n\nThis message clears itself once they are removed or switched off."
     }
   },
   "services": {

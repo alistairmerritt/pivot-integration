@@ -107,9 +107,8 @@ def setup_link_check(
         return dt_util.utcnow() - state.last_changed > UNAVAILABLE_GRACE
 
     # An automation with a time trigger runs with a bare context, exactly like
-    # the firmware's writes: the Timer Control blueprint updates the timer
-    # gauge every 30 seconds that way, even while the device is offline.
-    # Remember every run's context so none of its writes count as the device.
+    # the firmware's writes, even while the device is offline. Remember every
+    # run's context so none of its writes count as the device.
     run_contexts: OrderedDict[str, None] = OrderedDict()
 
     @callback

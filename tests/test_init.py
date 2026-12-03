@@ -40,9 +40,10 @@ async def test_setup_creates_pinned_entities(hass, setup_pivot):
     assert hass.states.get(f"switch.{SUFFIX}_control_mode").state == "off"
     assert hass.states.get(f"text.{SUFFIX}_bank_1_color").state == "#2889FF"
 
-    # Timer entities are disabled by default — no state until enabled
-    assert hass.states.get(f"number.{SUFFIX}_timer_duration") is None
-    assert hass.states.get(f"select.{SUFFIX}_timer_state") is None
+    # The timer entities are on from the start: Pivot keeps them up to date.
+    assert float(hass.states.get(f"number.{SUFFIX}_timer_duration").state) == 25
+    assert hass.states.get(f"select.{SUFFIX}_timer_state").state == "idle"
+    assert hass.states.get(f"text.{SUFFIX}_timer_end").state == ""
 
 
 async def test_unload(hass, setup_pivot):

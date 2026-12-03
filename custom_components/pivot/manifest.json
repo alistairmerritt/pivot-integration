@@ -2,8 +2,10 @@
   "domain": "pivot",
   "name": "Pivot",
   "after_dependencies": [
+    "automation",
     "frontend",
-    "http"
+    "http",
+    "timer_list"
   ],
   "codeowners": [
     "@alistairmerritt"
@@ -17,5 +19,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/alistairmerritt/pivot-integration/issues",
   "requirements": [],
-  "version": "0.0.98"
+  "version": "0.0.99"
 }
