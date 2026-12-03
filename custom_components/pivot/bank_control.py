@@ -209,7 +209,10 @@ def setup_bank_control_listener(
             if runs_timer:
                 assert timers is not None
                 if not timers.is_idle():
-                    return  # The knob does nothing while a timer runs, is paused or rings
+                    # The knob does nothing while a timer runs, is paused or
+                    # rings; put back the gauge the firmware just moved.
+                    timers.refresh_after_knob()
+                    return
             elif not _legacy_timer_idle(new_state):
                 return
             duration_eid = f"number.{suffix}_timer_duration"
@@ -369,8 +372,13 @@ def setup_bank_control_listener(
             announce_cancels.pop(_bi, None)
             _cancel()
 
-        # Native bank change announcement (system announcement, not value announcement)
-        if announce_enabled and tts_entity and media_player and bank_entity:
+        # Native bank change announcement (system announcement, not value announcement).
+        # Not for a bank change Pivot made itself (moving to the timer bank as a
+        # timer starts), which would talk over Assist's reply.
+        if (
+            announce_enabled and tts_entity and media_player and bank_entity
+            and not sync_contexts.is_sync_context(new_state.context)
+        ):
             _cm = hass.states.get(f"switch.{suffix}_control_mode")
             _ann = hass.states.get(f"switch.{suffix}_announcements")
             _mute = hass.states.get(f"switch.{suffix}_mute_announcements")

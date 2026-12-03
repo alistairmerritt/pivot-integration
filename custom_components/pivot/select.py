@@ -29,11 +29,11 @@ async def async_setup_entry(
 
 class PivotSelect(PivotEntity, SelectEntity):
     """
-    Select entity for Pivot (timer state mirror).
+    Select entity for Pivot (timer state).
 
-    Updated by the pivot_timer blueprint to reflect the current timer state.
-    Useful for dashboard cards and external automations that need a simple
-    idle / running / paused state without reading timer attributes.
+    Kept up to date by Pivot (timers.py) from the Voice PE's timer list, for
+    dashboard cards and automations that want a simple idle / running /
+    paused / alerting state.
     """
 
     def __init__(self, definition: dict, config_entry: ConfigEntry) -> None:

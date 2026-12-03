@@ -42,7 +42,7 @@
           "announcements": "Enable system announcements"
         },
         "data_description": {
-          "tts_entity": "Used for bank change announcements, triple-press re-announcements, and value announcements. Also shared with the Timer blueprint automatically.",
+          "tts_entity": "Used for bank change announcements, triple-press re-announcements, value announcements and the timer.",
           "media_player_entity": "The speaker used for all spoken announcements.",
           "announcements": "When on, Pivot announces the bank name when you switch banks and re-announces the assigned entity on triple press. Requires TTS and media player to be configured. Per-bank value announcements are controlled separately via the Announce Value switches."
         }
@@ -58,7 +58,7 @@
           "bank_3_entity": "Bank 4 entity"
         },
         "data_description": {
-          "timer_banks": "Timers are an optional add-on feature. Select which bank should act as a timer — that bank's entity assignment is ignored and it will be controlled by the Pivot — Timer blueprint instead. See the Pivot docs for timer setup instructions."
+          "timer_banks": "Choose a bank to use as a timer. Turn the dial on it to set the time, press to start, pause or resume, and hold to cancel. That bank's entity assignment is ignored."
         }
       },
       "reconfigure": {
@@ -99,7 +99,7 @@
           "bank_3_entity": "Bank 4 entity"
         },
         "data_description": {
-          "timer_banks": "Timers are an optional add-on feature. Select which bank should act as a timer — that bank's entity assignment is ignored and it will be controlled by the Pivot — Timer blueprint instead. See the Pivot docs for timer setup instructions."
+          "timer_banks": "Choose a bank to use as a timer. Turn the dial on it to set the time, press to start, pause or resume, and hold to cancel. That bank's entity assignment is ignored."
         }
       }
     }

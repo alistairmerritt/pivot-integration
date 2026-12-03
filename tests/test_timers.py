@@ -26,12 +26,14 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.pivot.const import (
+    CONF_ANNOUNCEMENTS,
     CONF_DEVICE_ID,
     CONF_MEDIA_PLAYER_ENTITY,
     CONF_TIMER_SWITCH_BANK,
     CONF_TTS_ENTITY,
     DOMAIN,
 )
+from custom_components.pivot.timers import firmware_version
 
 from .const import ENTRY_DATA, ESPHOME_NAME, SUFFIX
 
@@ -100,7 +102,7 @@ class Rig:
         return [" ".join(call.data["message"].split()) for call in self.speech]
 
 
-async def _rig(hass, freezer, sw_version="0.0.35", options=None) -> Rig:
+async def _rig(hass, freezer, sw_version="0.0.35 (ESPHome 2026.11.2)", options=None, data=None, timer_list=True) -> Rig:
     freezer.move_to("2026-12-03T10:00:05+00:00")
     esphome = MockConfigEntry(domain="esphome", data={"device_name": ESPHOME_NAME})
     esphome.add_to_hass(hass)
@@ -126,15 +128,14 @@ async def _rig(hass, freezer, sw_version="0.0.35", options=None) -> Rig:
     # The Voice PE's timer list, as ESPHome sets it up.
     assert await async_setup_component(hass, "timer_list", {})
     timers = VpeTimers()
-    await hass.data[DATA_COMPONENT].async_add_entities([timers])
-    await hass.async_block_till_done()
-    reg.async_update_entity(timers.entity_id, device_id=vpe.id)
+    if timer_list:
+        await _add_timer_list(hass, timers, vpe)
 
     assert await async_setup_component(hass, "homeassistant", {})
     assert await async_setup_component(hass, "intent", {})
     assert await async_setup_component(hass, "conversation", {})
 
-    data = {**ENTRY_DATA, CONF_DEVICE_ID: vpe.id, CONF_TTS_ENTITY: "tts.test", CONF_MEDIA_PLAYER_ENTITY: "media_player.test"}
+    data = {**ENTRY_DATA, CONF_DEVICE_ID: vpe.id, CONF_TTS_ENTITY: "tts.test", CONF_MEDIA_PLAYER_ENTITY: "media_player.test", **(data or {})}
     entry = MockConfigEntry(domain=DOMAIN, data=data, options=options or {}, title="Test VPE")
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -149,6 +150,13 @@ async def _rig(hass, freezer, sw_version="0.0.35", options=None) -> Rig:
     await rig.settle(5)
     rig.speech.clear()
     return rig
+
+
+async def _add_timer_list(hass, timers: VpeTimers, vpe) -> None:
+    await hass.data[DATA_COMPONENT].async_add_entities([timers])
+    await hass.async_block_till_done()
+    er.async_get(hass).async_update_entity(timers.entity_id, device_id=vpe.id)
+    await hass.async_block_till_done()
 
 
 @pytest.fixture
@@ -249,13 +257,15 @@ async def test_a_timer_paused_for_15_minutes_is_cancelled(rig):
 # ── The alarm ──────────────────────────────────────────────────────────────
 
 
-async def test_finish_shows_alerting_and_brings_the_dial_back(rig):
+async def test_finish_shows_alerting_on_any_bank(rig):
     await rig.hass.services.async_call("number", "set_value", {"entity_id": DURATION, "value": 1}, blocking=True)
     await rig.press()
     await rig.hass.services.async_call("number", "set_value", {"entity_id": ACTIVE, "value": 1}, blocking=True)
     await rig.settle(61)
     assert rig.live == []
-    assert rig.state(ACTIVE) == "4.0"
+    # The dial stays where it is: the ring shows the alarm on any bank, and a
+    # bank change now would have its name spoken over the alarm.
+    assert rig.state(ACTIVE) == "1.0"
     # The firmware rings on Home Assistant's "finished"; its switch comes on.
     await rig.ring(True)
     assert rig.state(STATE) == "alerting"
@@ -271,7 +281,7 @@ async def test_finish_shows_alerting_and_brings_the_dial_back(rig):
 
 async def test_older_firmware_never_sees_alerting(hass, freezer):
     # Firmware before 0.0.35 rings again when it sees `alerting`.
-    rig = await _rig(hass, freezer, sw_version="0.0.34")
+    rig = await _rig(hass, freezer, sw_version="0.0.34 (ESPHome 2026.11.2)")
     await rig.ring(True)
     assert rig.state(STATE) == "idle"
 
@@ -420,3 +430,109 @@ async def test_documented_control_phrases(rig):
     assert "minute" in result.response.speech["plain"]["speech"]
     await rig.say("cancel the timer")
     assert rig.live == []
+
+
+# ── Review fixes ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("0.0.35 (ESPHome 2026.11.2)", (0, 0, 35)),
+        ("0.0.35", (0, 0, 35)),
+        ("2026.11.2 (Nov 30 2026, 10:00:00)", (2026, 11, 2)),
+        ("dev", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_firmware_version_reads_what_home_assistant_shows(raw, expected):
+    assert firmware_version(raw) == expected
+
+
+async def test_a_timer_list_registered_after_setup_is_picked_up(hass, freezer):
+    rig = await _rig(hass, freezer, timer_list=False)
+    await rig.press()
+    assert rig.live == []
+    await _add_timer_list(hass, rig.timers, rig.vpe)
+    await rig.settle(5)
+    await rig.press()
+    assert len(rig.live) == 1
+    assert rig.state(STATE) == "running"
+
+
+async def test_the_gauge_follows_a_running_timer(rig):
+    await rig.hass.services.async_call("number", "set_value", {"entity_id": DURATION, "value": 10}, blocking=True)
+    await rig.press()
+    assert float(rig.state(GAUGE)) == 100
+    for _ in range(6):
+        await rig.settle(30)
+    # 3 minutes into 10: 70 % left.
+    assert float(rig.state(GAUGE)) == pytest.approx(70, abs=1)
+
+
+async def test_turning_the_knob_while_running_puts_the_gauge_back(rig):
+    await rig.press()
+    await rig.knob(10)  # the firmware sends what it showed while turning
+    assert float(rig.state(DURATION)) == 25
+    await rig.settle(2)
+    assert float(rig.state(GAUGE)) == pytest.approx(100, abs=1)
+
+
+async def test_two_presses_at_once_start_one_timer(rig, monkeypatch):
+    # Creating a timer takes a moment (as it can with a busy Home Assistant):
+    # a second press arriving meanwhile must not start a second timer.
+    create = rig.timers.async_create_timer
+
+    async def slow_create(**kwargs):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        return await create(**kwargs)
+
+    monkeypatch.setattr(rig.timers, "async_create_timer", slow_create)
+    await asyncio.gather(
+        rig.hass.services.async_call(DOMAIN, "timer_toggle", {"device": SUFFIX}, blocking=True),
+        rig.hass.services.async_call(DOMAIN, "timer_toggle", {"device": SUFFIX}, blocking=True),
+    )
+    await rig.settle(0.1)
+    # The second press saw the first timer and paused it; never two timers.
+    assert len(rig.live) == 1
+
+
+async def test_a_voice_timer_alongside_another_leaves_the_duration(rig):
+    await rig.press()  # 25 minutes
+    await rig.say("set a 5 minute timer")
+    assert float(rig.state(DURATION)) == 25
+
+
+async def test_switching_to_the_timer_bank_is_not_announced(hass, freezer):
+    rig = await _rig(hass, freezer, options={CONF_TIMER_SWITCH_BANK: True}, data={CONF_ANNOUNCEMENTS: True})
+    await hass.services.async_call("switch", "turn_on", {"entity_id": f"switch.{SUFFIX}_announcements"}, blocking=True)
+    await hass.services.async_call("number", "set_value", {"entity_id": ACTIVE, "value": 2}, blocking=True)
+    await rig.settle()
+    rig.speech.clear()
+    await rig.say("set a 10 minute timer")
+    assert rig.state(ACTIVE) == "4.0"
+    assert rig.said == []
+
+
+async def test_the_old_automation_issue_clears_when_they_are_switched_off(hass, freezer, tmp_path):
+    rig = await _rig(hass, freezer)
+    hass.config.config_dir = str(tmp_path)
+    folder = tmp_path / "blueprints" / "automation" / "someone"
+    folder.mkdir(parents=True)
+    (folder / "pivot_timer_voice.yaml").write_text(
+        "blueprint:\n  name: Pivot - Timer - Voice\n  domain: automation\n"
+        "triggers:\n  - trigger: event\n    event_type: never_fired\nactions: []\n"
+    )
+    assert await async_setup_component(hass, "automation", {"automation": [
+        {"alias": "Old voice", "use_blueprint": {"path": "someone/pivot_timer_voice.yaml", "input": {}}},
+    ]})
+    await rig.settle()
+    await rig.press()
+    issue_id = f"old_timer_automations_{rig.entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+    await hass.services.async_call("automation", "turn_off", {"entity_id": "automation.old_voice"}, blocking=True)
+    await rig.settle()
+    # Cleared without anyone pressing anything.
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None

@@ -19,11 +19,13 @@ what the dial needs on top:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.timer_list import (
     DOMAIN as TIMER_LIST_DOMAIN,
@@ -36,6 +38,7 @@ from homeassistant.components.timer_list import (
     async_get_timer_list_entity,
     entity_became_available,
 )
+from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -46,7 +49,11 @@ from homeassistant.core import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
@@ -74,6 +81,25 @@ RESTART_COOLDOWN_SECS = 3.0
 ALERTING_FIRMWARE = (0, 0, 35)
 # Blueprints the Pivot timer used before it ran on Home Assistant's timers.
 OLD_BLUEPRINTS = ("pivot_timer.yaml", "pivot_timer_voice.yaml")
+# While a timer runs, the timer bank's gauge (what the dial shows while it is
+# touched or pressed) is brought up to date this often.
+GAUGE_INTERVAL = timedelta(seconds=30)
+# The firmware ignores bank values from Home Assistant for about a second
+# after the knob last moved, so a correction is sent after that.
+KNOB_SETTLE_SECS = 1.5
+# Home Assistant shows Pivot firmware's version as "0.0.35 (ESPHome 2026.11.2)".
+_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)\.(\d+)")
+# Fired when automations are reloaded (homeassistant.components.automation).
+EVENT_AUTOMATION_RELOADED = "automation_reloaded"
+
+
+def firmware_version(sw_version: str | None) -> tuple[int, int, int] | None:
+    """Parse the firmware version Home Assistant shows for the device."""
+    match = _VERSION_RE.match(sw_version or "")
+    if match is None:
+        return None
+    major, minor, patch = (int(g) for g in match.groups())
+    return major, minor, patch
 
 
 def legacy_issue_id(entry: ConfigEntry) -> str:
@@ -92,7 +118,7 @@ def _plural(n: int, word: str) -> str:
 
 
 def started_message(total_secs: float) -> str:
-    """'25 minute timer started.' (the wording the Timer Control blueprint used)."""
+    """'25 minute timer started.'"""
     h, m = spoken_duration(total_secs)
     if h and m:
         return f"{h} hour and {m} minute timer started."
@@ -151,11 +177,14 @@ class PivotTimer:
         self._tts = tts_entity
         self._media_player = media_player
         self._unsubs: list[CALLBACK_TYPE] = []
+        self._trackers: list[CALLBACK_TYPE] = []
         self._unsub_updates: CALLBACK_TYPE | None = None
         self._entity_id: str | None = None
         self._ringing_id: str | None = None
         self._expiry: dict[str, CALLBACK_TYPE] = {}
+        self._refresh_later: CALLBACK_TYPE | None = None
         self._ended_at = 0.0
+        self._lock = asyncio.Lock()
 
     # ── Entities ─────────────────────────────────────────────────────────
 
@@ -211,31 +240,81 @@ class PivotTimer:
     @callback
     def async_setup(self) -> list[CALLBACK_TYPE]:
         """Start following the timer list. Returns unsubscribe callbacks."""
+        self._attach()
+        self._unsubs.extend([
+            # The timer list or switch may only be registered later, for
+            # example the first time the Voice PE connects after an update.
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_updated
+            ),
+            self.hass.bus.async_listen(
+                EVENT_AUTOMATION_RELOADED, self._on_automations_changed
+            ),
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, self._on_automations_changed,
+                event_filter=_automation_switched,
+            ),
+            async_track_time_interval(self.hass, self._on_interval, GAUGE_INTERVAL),
+            async_at_started(self.hass, self._on_started),
+            self._detach,
+            self._cancel_expiries,
+            self._cancel_refresh_later,
+        ])
+        return self._unsubs
+
+    @callback
+    def _attach(self) -> None:
+        """(Re)find the timer list and ringing switch, and follow them."""
+        self._detach()
         self._find_entities()
         if self._entity_id is None:
             _LOGGER.debug("Pivot: %s has no timer list (yet)", self.suffix)
         else:
-            self._unsubs.append(
+            self._trackers.append(
                 async_track_state_change_event(
                     self.hass, [self._entity_id], self._on_list_state
                 )
             )
-            self._subscribe()
         if self._ringing_id is not None:
-            self._unsubs.append(
+            self._trackers.append(
                 async_track_state_change_event(
                     self.hass, [self._ringing_id], self._on_ringing
                 )
             )
-        self._unsubs.append(async_at_started(self.hass, self._on_started))
-        self._unsubs.append(self._unsubscribe)
-        self._unsubs.append(self._cancel_expiries)
-        return self._unsubs
+        self._subscribe()
+
+    @callback
+    def _detach(self) -> None:
+        self._unsubscribe()
+        while self._trackers:
+            self._trackers.pop()()
+
+    @callback
+    def _on_registry_updated(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        entity_id = event.data.get("entity_id")
+        if entity_id in (self._entity_id, self._ringing_id):
+            self._attach()  # ours changed or went away
+            return
+        if self._entity_id is not None and self._ringing_id is not None:
+            return
+        reg = er.async_get(self.hass).async_get(entity_id) if entity_id else None
+        if reg is not None and reg.device_id == self.device_id and self.device_id:
+            self._attach()
+
+    @callback
+    def _on_automations_changed(self, _event: Event[Any]) -> None:
+        self.check_old_automations()
+        self.refresh()
 
     @callback
     def _on_started(self, _hass: HomeAssistant) -> None:
         self.check_old_automations()
         self.refresh()
+
+    @callback
+    def _on_interval(self, _now) -> None:
+        if self.shown().state == "running":
+            self.refresh()
 
     @callback
     def _subscribe(self) -> None:
@@ -281,21 +360,21 @@ class PivotTimer:
             TimerListEventType.REMOVED,
         ):
             self._cancel_expiry(item.timer_id)
-
         if kind == TimerListEventType.CREATED:
             self._on_created(item)
-        elif kind == TimerListEventType.FINISHED:
-            # As before: the alarm brings the dial back to the timer bank.
-            if (bank := self.timer_bank()) is not None:
-                self._set_active_bank(bank)
         self.refresh()
 
     @callback
     def _on_created(self, item: TimerItem) -> None:
-        # A timer started by voice or a dashboard becomes the dial's duration
-        # too, so the gauge and the cards measure it against the right total.
+        timer_list = self._list()
+        live = [
+            t for t in (timer_list.timers if timer_list is not None else [])
+            if t.status in (TimerStatus.ACTIVE, TimerStatus.PAUSED)
+        ]
+        # A lone timer started by voice or a dashboard becomes the dial's
+        # duration too, so the cards measure it against the right total.
         total = item.total_duration.total_seconds()
-        if total >= 60:
+        if len(live) == 1 and total >= 60:
             minutes = max(1, min(60, round(total / 60)))
             self._call("number", "set_value", {"entity_id": self.duration_entity_id, "value": minutes})
         if self.entry.options.get(CONF_TIMER_SWITCH_BANK) and (bank := self.timer_bank()) is not None:
@@ -309,7 +388,7 @@ class PivotTimer:
         def _expire(_now) -> None:
             self._expiry.pop(timer_id, None)
             timer = self._timer(timer_id)
-            if timer is not None and timer.status == TimerStatus.PAUSED:
+            if timer is not None and timer.status == TimerStatus.PAUSED and self._entity_id:
                 _LOGGER.debug("Pivot: %s timer paused for 15 minutes; cancelling", self.suffix)
                 self._call("timer_list", "cancel_timer", {"entity_id": self._entity_id, "timer_id": timer_id})
 
@@ -364,12 +443,8 @@ class PivotTimer:
         if not self.device_id:
             return False
         device = dr.async_get(self.hass).async_get(self.device_id)
-        raw = getattr(device, "sw_version", None) or ""
-        try:
-            version = tuple(int(p) for p in raw.split(".")[:3])
-        except ValueError:
-            return False
-        return len(version) == 3 and version >= ALERTING_FIRMWARE
+        version = firmware_version(getattr(device, "sw_version", None))
+        return version is not None and version >= ALERTING_FIRMWARE
 
     @callback
     def refresh(self) -> None:
@@ -405,6 +480,28 @@ class PivotTimer:
             self.sync_idle_gauge(bank)
 
     @callback
+    def refresh_after_knob(self) -> None:
+        """Put the timer bank's gauge back once the knob has settled.
+
+        The knob does nothing while a timer runs, but the firmware still
+        moves its own gauge; it ignores a correction sent straight away.
+        """
+        self._cancel_refresh_later()
+
+        @callback
+        def _later(_now) -> None:
+            self._refresh_later = None
+            self.refresh()
+
+        self._refresh_later = async_call_later(self.hass, KNOB_SETTLE_SECS, _later)
+
+    @callback
+    def _cancel_refresh_later(self) -> None:
+        if self._refresh_later is not None:
+            self._refresh_later()
+            self._refresh_later = None
+
+    @callback
     def sync_idle_gauge(self, bank: int) -> None:
         """Show the selected duration on an idle timer bank's gauge."""
         st = self.hass.states.get(self.duration_entity_id)
@@ -434,26 +531,31 @@ class PivotTimer:
             return
         self.entry.async_create_background_task(
             self.hass,
-            self.hass.services.async_call(
-                domain, service, {"entity_id": entity_id, key: value},
-                context=self._sync_contexts.new_context(), blocking=True,
-            ),
+            self._safe_call(domain, service, {"entity_id": entity_id, key: value}, tracked=True),
             name="pivot_timer_sync",
         )
 
     @callback
-    def _call(self, domain: str, service: str, data: dict) -> None:
+    def _call(self, domain: str, service: str, data: dict, tracked: bool = False) -> None:
         self.entry.async_create_background_task(
             self.hass,
-            self._safe_call(domain, service, data),
+            self._safe_call(domain, service, data, tracked=tracked),
             name="pivot_timer_call",
         )
 
-    async def _safe_call(self, domain: str, service: str, data: dict) -> None:
+    async def _safe_call(
+        self, domain: str, service: str, data: dict, tracked: bool = False
+    ) -> bool:
+        """Call a service; True if it worked. Tracked calls are Pivot syncs."""
+        context = self._sync_contexts.new_context() if tracked else None
         try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
+            await self.hass.services.async_call(
+                domain, service, data, blocking=True, context=context
+            )
         except Exception:  # noqa: BLE001 — a failed call must not break the dial
             _LOGGER.exception("Pivot: %s.%s for %s failed", domain, service, self.suffix)
+            return False
+        return True
 
     @callback
     def _set_active_bank(self, bank: int) -> None:
@@ -463,7 +565,12 @@ class PivotTimer:
                 return
         except ValueError:
             pass
-        self._call("number", "set_value", {"entity_id": f"number.{self.suffix}_active_bank", "value": bank})
+        # Tracked, so the bank change isn't announced over Assist's reply.
+        self._call(
+            "number", "set_value",
+            {"entity_id": f"number.{self.suffix}_active_bank", "value": bank},
+            tracked=True,
+        )
 
     # ── Speech ───────────────────────────────────────────────────────────
 
@@ -486,6 +593,10 @@ class PivotTimer:
 
     async def async_press(self) -> None:
         """Start, pause or resume (a single press on the timer bank)."""
+        async with self._lock:
+            await self._press()
+
+    async def _press(self) -> None:
         if not self.check_old_automations() or (timer_list := self._list()) is None:
             return
         if self.ringing():
@@ -494,19 +605,18 @@ class PivotTimer:
             await self._safe_call("switch", "turn_off", {"entity_id": self._ringing_id})
             return
         shown = self.shown()
+        target = {"entity_id": timer_list.entity_id}
         if shown.state == "running" and shown.timer is not None:
             left = shown.timer.remaining_at(dt_util.utcnow()).total_seconds()
-            await self._safe_call(
-                "timer_list", "pause_timer",
-                {"entity_id": timer_list.entity_id, "timer_id": shown.timer.timer_id},
-            )
-            await self._say(paused_message(left))
+            if await self._safe_call(
+                "timer_list", "pause_timer", {**target, "timer_id": shown.timer.timer_id}
+            ):
+                await self._say(paused_message(left))
         elif shown.state == "paused" and shown.timer is not None:
-            await self._safe_call(
-                "timer_list", "unpause_timer",
-                {"entity_id": timer_list.entity_id, "timer_id": shown.timer.timer_id},
-            )
-            await self._say("Timer resumed.")
+            if await self._safe_call(
+                "timer_list", "unpause_timer", {**target, "timer_id": shown.timer.timer_id}
+            ):
+                await self._say("Timer resumed.")
         elif shown.state == "idle":
             if time.monotonic() - self._ended_at < RESTART_COOLDOWN_SECS:
                 return  # straight after a dismiss or cancel: not a new timer
@@ -516,25 +626,25 @@ class PivotTimer:
             except ValueError:
                 minutes = 25
             minutes = max(1, minutes)
-            await self._safe_call(
-                "timer_list", "create_timer",
-                {"entity_id": timer_list.entity_id, "duration": {"minutes": minutes}},
-            )
-            await self._say(started_message(minutes * 60))
+            if await self._safe_call(
+                "timer_list", "create_timer", {**target, "duration": {"minutes": minutes}}
+            ):
+                await self._say(started_message(minutes * 60))
 
     async def async_cancel(self) -> None:
         """Cancel the timer on the ring (a long press on the timer bank)."""
-        if not self.check_old_automations() or (timer_list := self._list()) is None:
-            return
-        shown = self.shown()
-        if shown.timer is None or shown.state not in ("running", "paused"):
-            return
-        self._ended_at = time.monotonic()
-        await self._safe_call(
-            "timer_list", "cancel_timer",
-            {"entity_id": timer_list.entity_id, "timer_id": shown.timer.timer_id},
-        )
-        await self._say("Timer cancelled.")
+        async with self._lock:
+            if not self.check_old_automations() or (timer_list := self._list()) is None:
+                return
+            shown = self.shown()
+            if shown.timer is None or shown.state not in ("running", "paused"):
+                return
+            self._ended_at = time.monotonic()
+            if await self._safe_call(
+                "timer_list", "cancel_timer",
+                {"entity_id": timer_list.entity_id, "timer_id": shown.timer.timer_id},
+            ):
+                await self._say("Timer cancelled.")
 
     # ── Old blueprints ───────────────────────────────────────────────────
 
@@ -561,6 +671,15 @@ class PivotTimer:
 
 
 @callback
+def _automation_switched(event_data) -> bool:
+    """An automation added, removed, or switched on or off."""
+    if not event_data["entity_id"].startswith("automation."):
+        return False
+    old, new = event_data.get("old_state"), event_data.get("new_state")
+    return old is None or new is None or old.state != new.state
+
+
+@callback
 def old_timer_automations(hass: HomeAssistant) -> list[str]:
     """Names of switched-on automations made from the old timer blueprints."""
     try:
@@ -574,5 +693,7 @@ def old_timer_automations(hass: HomeAssistant) -> list[str]:
     for entity in component.entities:
         path = entity.referenced_blueprint or ""
         if path.endswith(OLD_BLUEPRINTS) and entity.is_on:
-            names.append(entity.name or entity.entity_id)
+            # name can be Home Assistant's UNDEFINED marker, not a string
+            name = entity.name
+            names.append(name if isinstance(name, str) and name else entity.entity_id)
     return names
