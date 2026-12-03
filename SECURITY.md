@@ -17,4 +17,4 @@ You will receive a response as soon as reasonably possible. Confirmed vulnerabil
 
 ## Supported versions
 
-Only the latest release of the Pivot integration is actively maintained. If you are running an older version, update via HACS before reporting.
+Only the latest release of the Pivot integration is maintained.
