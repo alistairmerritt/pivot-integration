@@ -7,10 +7,12 @@ import re
 from homeassistant.components.text import TextEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
     CONF_DEVICE_SUFFIX,
+    DOMAIN,
     get_color_text_definitions,
     get_config_text_definitions,
     get_configured_color_text_definitions,
@@ -70,12 +72,12 @@ class PivotText(PivotEntity, TextEntity):
     async def async_set_value(self, value: str) -> None:
         if self._validate_entity_id and value != "" and value not in _ALLOWED_SPECIAL_VALUES:
             if not _ENTITY_ID_RE.match(value):
-                _LOGGER.warning(
-                    "Pivot: rejected invalid entity ID %r for %s — "
-                    "must be in the form 'domain.object_id'",
-                    value,
-                    self.entity_id,
+                # Raised, not just logged: the dashboard or automation that
+                # sent it then shows the error instead of appearing to work.
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_bank_entity",
+                    translation_placeholders={"value": value},
                 )
-                return
         self._attr_native_value = value
         self.async_write_ha_state()

@@ -144,6 +144,9 @@
     },
     "no_timer_bank": {
       "message": "No bank on {device} is assigned to the timer."
+    },
+    "invalid_bank_entity": {
+      "message": "\"{value}\" is not an entity ID. Use the form domain.object_id, for example light.kitchen, or timer for the timer bank."
     }
   }
 }
