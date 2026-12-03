@@ -35,30 +35,18 @@ jobs:
           version: 0.16.5
 
   tests:
-    name: Tests (HA ${{ matrix.ha }})
+    # Home Assistant 2026.12, the oldest release with the timer lists Pivot
+    # runs its timer on. See script/run_tests.py for why it runs this way.
+    name: Tests (HA 2026.12)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The current release, an older one for the pre-2026.10 code paths,
-          # and the oldest release Pivot supports.
-          - ha: "2026.10"
-            requirements: requirements_test.txt
-            python: "3.14"
-          - ha: "2026.7"
-            requirements: requirements_test_2026_7.txt
-            python: "3.14"
-          - ha: "2025.8"
-            requirements: requirements_test_2025_8.txt
-            python: "3.13"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
-          python-version: ${{ matrix.python }}
-      - run: pip install -r ${{ matrix.requirements }}
-      - run: pytest -q
+          python-version: "3.14"
+      - run: pip install uv==0.13.12
+      - run: uv pip install --system --override requirements_test_overrides.txt -r requirements_test.txt
+      - run: python script/run_tests.py -q
 
   frontend:
     name: Dashboard cards

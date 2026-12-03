@@ -1,8 +1,8 @@
-# Home Assistant 2026.10.4. CI also runs the tests on an older release
-# (requirements_test_2026_7.txt) to keep the compatibility paths covered.
+# Home Assistant 2026.12.0, installed over this harness by
+# requirements_test_overrides.txt until a harness release for 2026.12 exists.
+# Run the tests with `python script/run_tests.py` (see that file for why).
 pytest-homeassistant-custom-component==0.13.375
-# The voice blueprint's conversation triggers need Home Assistant's
-# conversation integration, pinned to what that Home Assistant release uses.
+# The conversation integration's own pins for 2026.12.0, for the voice tests.
 gazetteer-matcher==1.1.0
-hassil==3.12.1
-home-assistant-intents==2026.10.6
+hassil==3.13.1
+home-assistant-intents==2026.12.1

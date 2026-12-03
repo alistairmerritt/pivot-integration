@@ -1,0 +1,3 @@
+# Applied with `uv pip install --override`: the harness above pins 2026.10.4.
+homeassistant==2026.12.0
+sqlalchemy==2.1.9
