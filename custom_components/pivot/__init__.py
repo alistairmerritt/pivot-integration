@@ -39,6 +39,7 @@ from .entity_mappings import (
 from .link_check import link_issue_id, setup_link_check
 from .mirror import setup_mirror_listeners
 from .services import async_setup_services
+from .timer_due import setup_timer_due
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -205,6 +206,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
     # Push settings to the device once HA has started — the ESPHome state
     # subscription alone cannot guarantee delivery across HA restarts.
     data.unsubs.extend(setup_device_sync(hass, entry))
+
+    # Fire pivot_timer_due at a running timer's exact end, so the Timer
+    # Control blueprint rings on time rather than on its next 30 s update.
+    data.unsubs.extend(setup_timer_due(hass, entry))
 
     management_mode = (
         entry.options.get(CONF_MANAGEMENT_MODE)

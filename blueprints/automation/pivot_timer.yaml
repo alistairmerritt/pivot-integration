@@ -139,6 +139,16 @@ trigger:
     seconds: "/30"
     id: gauge_sync
 
+  # The Pivot integration (0.0.98+) fires this at the running timer's exact
+  # end time, so the alarm starts on time instead of at the next 30-second
+  # update. With an older integration it never fires and the 30-second
+  # update still finishes the timer.
+  - trigger: event
+    event_type: pivot_timer_due
+    event_data:
+      suffix: !input suffix
+    id: timer_due
+
   - trigger: event
     event_type: pivot_timer_duration_set
     event_data:
@@ -448,11 +458,11 @@ action:
             data:
               value: "{{ bank }}"
 
-      # ── Every 30 seconds: sync gauge and detect finish ─────────────────────
+      # ── Every 30 seconds, or when due: sync gauge and detect finish ────────
       - conditions:
           - condition: template
             value_template: >
-              {{ trigger.id == 'gauge_sync'
+              {{ trigger.id in ['gauge_sync', 'timer_due']
                  and is_state(timer_state_entity, 'running') }}
         sequence:
           - variables:
@@ -472,7 +482,7 @@ action:
                 {% endif %}
           - if:
               - condition: template
-                value_template: "{{ remaining_secs | float <= 0 }}"
+                value_template: "{{ remaining_secs | float <= (1 if trigger.id == 'timer_due' else 0) }}"
             then:
               # ── Timer finished ────────────────────────────────────────────
               - action: text.set_value

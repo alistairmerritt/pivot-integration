@@ -298,6 +298,31 @@ async def test_finish_rings_and_a_press_dismisses(rig):
     _no_one_minute(rig)
 
 
+async def test_the_alarm_starts_at_the_end_time_not_the_next_gauge_update(rig):
+    # Started a little after 10:00:15: a 1-minute timer is due a little after
+    # 10:01:15, between the 30-second gauge updates at 10:01:00 and 10:01:30.
+    # Pivot's pivot_timer_due event rings it then, not up to 30 s later.
+    await rig.set("number", "set_value", DURATION, value=1)
+    await rig.press("single_press")
+    assert rig.state(STATE) == "running"
+    await rig.settle(55)
+    assert rig.state(STATE) == "running"
+    assert 0 < rig.seconds_left() < 10
+    await rig.settle(rig.seconds_left() + 1)
+    assert rig.state(STATE) == "alerting"
+    assert rig.said[-1] == "Time is up."
+
+
+async def test_a_paused_timer_is_not_rung_at_its_old_end_time(rig):
+    await rig.set("number", "set_value", DURATION, value=1)
+    await rig.press("single_press")
+    await rig.settle(20)
+    await rig.press("single_press")
+    assert rig.state(STATE) == "paused"
+    await rig.settle(50)
+    assert rig.state(STATE) == "paused"
+
+
 async def test_a_timer_paused_for_15_minutes_is_cleared(rig):
     await rig.press("single_press")
     await rig.press("single_press")
