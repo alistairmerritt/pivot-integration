@@ -384,6 +384,42 @@ def setup_bank_control_listener(
             name="pivot_sync_gauge",
         )
 
+    # Pending catch-up syncs, keyed by bank: one per bank, after its cooldown.
+    _catch_up_cancels: dict[int, CALLBACK_TYPE] = {}
+
+    @callback
+    def _schedule_catch_up(bank: int, delay: float) -> None:
+        """Sync a bank's gauge from its entity once its cooldown has passed."""
+        existing = _catch_up_cancels.pop(bank, None)
+        if existing:
+            existing()
+
+        @callback
+        def _catch_up(_now=None) -> None:
+            _catch_up_cancels.pop(bank, None)
+            remaining = _SYNC_COOLDOWN_SECS - (
+                time.monotonic() - _entity_apply_cooldown.get(bank, 0)
+            )
+            if remaining > 0:
+                # The knob applied again meanwhile: wait for that window too.
+                _schedule_catch_up(bank, remaining)
+                return
+            text_state = hass.states.get(f"text.{suffix}_bank_{bank + 1}_entity")
+            if text_state is None or "." not in text_state.state:
+                return
+            bank_entity = text_state.state
+            entry.async_create_background_task(
+                hass,
+                sync_value_from_entity(
+                    hass, bank_entity.split(".")[0], bank_entity,
+                    f"number.{suffix}_bank_{bank + 1}_value", sync_contexts,
+                ),
+                name="pivot_sync_gauge",
+            )
+
+        # A little past the window, so the catch-up never lands inside it.
+        _catch_up_cancels[bank] = async_call_later(hass, delay + 0.1, _catch_up)
+
     @callback
     def _on_assigned_entity_changed(event) -> None:
         """Sync bank value when an assigned entity changes externally."""
@@ -402,8 +438,14 @@ def setup_bank_control_listener(
                 continue
 
             # Skip if Pivot just applied a value to this entity — the entity
-            # is still transitioning and these are not external changes.
-            if time.monotonic() - _entity_apply_cooldown.get(bank, 0) < _SYNC_COOLDOWN_SECS:
+            # is still transitioning and these are not external changes. But
+            # do not drop them for good: once the window closes, sync once
+            # from wherever the entity settled, or a change made elsewhere in
+            # those seconds (or a transition ending off the knob's value)
+            # would leave the gauge stale until the next change.
+            elapsed = time.monotonic() - _entity_apply_cooldown.get(bank, 0)
+            if elapsed < _SYNC_COOLDOWN_SECS:
+                _schedule_catch_up(bank, _SYNC_COOLDOWN_SECS - elapsed)
                 continue
 
             value_entity_id = f"number.{suffix}_bank_{bank + 1}_value"
@@ -516,6 +558,9 @@ def setup_bank_control_listener(
         """
         while _apply_debounce_cancels:
             _, cancel = _apply_debounce_cancels.popitem()
+            cancel()
+        while _catch_up_cancels:
+            _, cancel = _catch_up_cancels.popitem()
             cancel()
 
     return (

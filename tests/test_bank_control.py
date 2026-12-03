@@ -243,3 +243,47 @@ async def test_repointing_does_not_command_the_new_entity(hass, setup_pivot):
     assert await _bank_value(hass, 1) == 57
     assert not calls
     assert not knob_events
+
+
+async def test_a_change_during_the_apply_cooldown_is_caught_up_after_it(hass, setup_pivot, freezer):
+    """Changes inside the 2 s after a knob apply are skipped, then synced once."""
+    hass.states.async_set("light.kitchen", "on", {"brightness": 100})
+    await _assign_bank(hass, 1, "light.kitchen")
+    await _control_mode(hass, True)
+    async_mock_service(hass, "light", "turn_on")
+    gauge = f"number.{SUFFIX}_bank_1_value"
+    # Let the assignment's own gauge sync land first, so it cannot follow the knob.
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.services.async_call("number", "set_value", {"entity_id": gauge, "value": 40}, blocking=True)
+    await hass.async_block_till_done()
+
+    # Someone dims the light elsewhere half a second later: inside the window.
+    freezer.tick(timedelta(seconds=0.5))
+    hass.states.async_set("light.kitchen", "on", {"brightness": 51})  # 20 %
+    await hass.async_block_till_done()
+    assert float(hass.states.get(gauge).state) == 40
+
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert float(hass.states.get(gauge).state) == 20
+
+
+async def test_no_catch_up_without_a_skipped_change(hass, setup_pivot, freezer):
+    """A knob apply on its own leaves the gauge where the knob put it."""
+    hass.states.async_set("light.kitchen", "on", {"brightness": 100})
+    await _assign_bank(hass, 1, "light.kitchen")
+    await _control_mode(hass, True)
+    async_mock_service(hass, "light", "turn_on")
+    gauge = f"number.{SUFFIX}_bank_1_value"
+    # Let the assignment's own gauge sync land first, so it cannot follow the knob.
+    await hass.async_block_till_done(wait_background_tasks=True)
+    writes = async_capture_events(hass, "state_changed")
+
+    await hass.services.async_call("number", "set_value", {"entity_id": gauge, "value": 40}, blocking=True)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=3))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert [e for e in writes if e.data["entity_id"] == gauge][-1].data["new_state"].state == "40.0"
