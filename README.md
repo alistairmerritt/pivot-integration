@@ -2,7 +2,7 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Custom Home Assistant integration for Pivot, a physical control dial built on the Home Assistant Voice Preview Edition (VPE). Install through HACS.
+Custom Home Assistant integration for Pivot, a physical control dial built on the Home Assistant Voice Preview Edition (VPE). Install from the Home Assistant Marketplace (HACS on Home Assistant before 2026.11).
 
 This integration works alongside [Pivot firmware](https://github.com/alistairmerritt/pivot-firmware) to expose banks, entities, settings, timer controls and Pivot-related behaviour inside Home Assistant. It provisions all required entities automatically when you add a Pivot device, and handles button toggle logic natively without requiring additional scripts or automations.
 
@@ -25,7 +25,7 @@ For installation, setup, configuration, examples and troubleshooting, use the fu
 - Timer support, including the `pivot.timer_toggle` and `pivot.timer_cancel` actions
 - Dashboard cards (`custom:pivot-device-card` and friends), served by the integration. The source is in `frontend/`; `npm run build` there regenerates `custom_components/pivot/frontend/pivot-cards.js`
 - Blueprint files for announcements and timer automations
-- HACS installation support
+- Marketplace / HACS installation support
 - Integration-side logic for controlling Pivot behaviour
 
 For full documentation on how these components work and how to set them up, see the [Pivot documentation site](https://alistairmerritt.github.io/pivot/).
@@ -42,10 +42,11 @@ If you haven't set up Pivot firmware yet, start with the [getting started guide]
 
 ## Installation
 
-Install through HACS as a custom repository:
+On Home Assistant 2026.11 and later, go to **Settings → Marketplace → Add from link** and add:
 
-**Repository:** `https://github.com/alistairmerritt/pivot-integration`  
-**Category:** Integration
+**Repository:** `https://github.com/alistairmerritt/pivot-integration`
+
+On older Home Assistant, add the same repository in HACS as a custom repository, category **Integration**.
 
 After installing, restart Home Assistant.
 
