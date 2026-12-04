@@ -47,7 +47,7 @@ export interface BankCardConfig extends PivotCardConfig {
 const SEND_EVERY_MS = 200;
 /** How long a value waits for its bank to become active before it is dropped. */
 const ACTIVATE_WAIT_MS = 4000;
-/** The Timer Control blueprint ignores a start within 3 s of a dismiss. */
+/** Pivot ignores a start within 3 s of an alarm stopping (timers.py, RESTART_COOLDOWN_SECS). */
 const REPEAT_COOLDOWN_MS = 3300;
 const REPEAT_GIVE_UP_MS = 15000;
 
@@ -602,16 +602,16 @@ export class PivotBankCard extends PivotCardBase<BankCardConfig> {
   }
 
   /**
-   * On the active timer bank, write the bank value: the integration turns it
-   * into a duration and the device announces it, exactly like the knob. On an
-   * inactive bank the integration ignores bank values, so set the duration
-   * directly and keep the gauge in step.
+   * On the active timer bank in Control Mode, write the bank value: the
+   * integration turns it into a duration and says it, exactly like the knob.
+   * Otherwise (another bank, or Control Mode off) the integration ignores bank
+   * values, so set the duration directly and keep the gauge in step.
    */
   private _setDuration(bank: BankView, timer: TimerView, minutes: number, bankValue: number): void {
     const device = this.device;
     if (!this.hass || !device) return;
     const value = Math.round(bankValue);
-    if (bank.active) {
+    if (bank.active && bank.controlOn) {
       callService(this, this.hass, 'number', 'set_value', { entity_id: bank.ids.value, value });
       return;
     }
@@ -633,10 +633,16 @@ export class PivotBankCard extends PivotCardBase<BankCardConfig> {
     callService(this, this.hass, 'pivot', 'timer_cancel', { device: device.suffix, bank: bank.n });
   }
 
-  /** Dismiss, then start the same timer again once the blueprint allows it. */
+  /**
+   * Stop the alarm, then start the same timer again once Pivot allows it: a
+   * press within 3 seconds of an alarm stopping starts nothing. Timed from
+   * when this browser saw the timer go idle, not from the state's
+   * last_changed, which is Home Assistant's clock and can be off from this one.
+   */
   private async _repeat(bank: BankView): Promise<void> {
     if (!(await this._timerToggle(bank))) return;
     this._repeatUntil = Date.now() + REPEAT_GIVE_UP_MS;
+    let idleSince: number | undefined;
     const poll = () => {
       const device = this.device;
       if (!this._repeatUntil || !this.hass || !device || Date.now() > this._repeatUntil) {
@@ -644,7 +650,9 @@ export class PivotBankCard extends PivotCardBase<BankCardConfig> {
         return;
       }
       const st = this.hass.states[deviceIds(device.suffix).timerState];
-      if (st?.state === 'idle' && Date.now() - Date.parse(st.last_changed) > REPEAT_COOLDOWN_MS) {
+      if (st?.state !== 'idle') idleSince = undefined;
+      else if (idleSince === undefined) idleSince = Date.now();
+      else if (Date.now() - idleSince > REPEAT_COOLDOWN_MS) {
         this._repeatUntil = undefined;
         this._timerToggle(bank);
         return;

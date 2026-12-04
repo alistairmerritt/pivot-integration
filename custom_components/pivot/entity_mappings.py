@@ -53,6 +53,26 @@ def climate_is_range_only(state: State | None) -> bool:
         return False
 
 
+def climate_target(state: State, value: float) -> float | None:
+    """The temperature a 0-100 knob value sets on a thermostat.
+
+    Across the thermostat's min-max range, snapped to its step. None when the
+    range can't be read. Value announcements say this same number.
+    """
+    try:
+        min_temp = float(state.attributes.get("min_temp", 16))
+        max_temp = float(state.attributes.get("max_temp", 30))
+        step = float(state.attributes.get("target_temp_step", 0.5))
+    except (ValueError, TypeError):
+        return None
+    if max_temp <= min_temp:
+        return None
+    temp = min_temp + (value / 100.0) * (max_temp - min_temp)
+    if step > 0:
+        temp = round(round(temp / step) * step, 10)  # snap to step
+    return round(max(min_temp, min(max_temp, temp)), 2)
+
+
 def bank_is_passive(hass: HomeAssistant, entity_id: str) -> bool:
     """Return True if the knob has no value to control for this entity."""
     domain = entity_id.split(".")[0] if "." in entity_id else ""
@@ -124,17 +144,9 @@ async def apply_value_to_entity(
         state = hass.states.get(entity_id)
         if state is None or climate_is_range_only(state):
             return  # a range-only thermostat takes no single temperature
-        try:
-            min_temp = float(state.attributes.get("min_temp", 16))
-            max_temp = float(state.attributes.get("max_temp", 30))
-            step = float(state.attributes.get("target_temp_step", 0.5))
-        except (ValueError, TypeError):
+        temp = climate_target(state, value)
+        if temp is None:
             return
-        if max_temp <= min_temp:
-            return
-        temp = min_temp + (value / 100.0) * (max_temp - min_temp)
-        temp = round(round(temp / step) * step, 10)  # snap to step
-        temp = round(max(min_temp, min(max_temp, temp)), 2)
         await hass.services.async_call(
             "climate", "set_temperature",
             {"entity_id": entity_id, "temperature": temp},

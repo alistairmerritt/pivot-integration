@@ -5,7 +5,7 @@ import logging
 
 from homeassistant.core import HomeAssistant
 
-from .entity_mappings import cover_is_open_close_only
+from .entity_mappings import climate_target, cover_is_open_close_only
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,14 +28,11 @@ def format_value_announcement(hass: HomeAssistant, bank_entity: str, bank_value:
     if entity_state is None or entity_state.state in ("unavailable", "unknown"):
         return None
     if domain == "climate":
-        try:
-            min_temp = float(entity_state.attributes.get("min_temp", 16))
-            max_temp = float(entity_state.attributes.get("max_temp", 30))
-            target = min_temp + (bank_value / 100.0) * (max_temp - min_temp)
-            target = max(min_temp, min(max_temp, target))
-        except (TypeError, ValueError):
+        # The temperature the knob set, step and all: 21.5, not 21 or 22.
+        target = climate_target(entity_state, bank_value)
+        if target is None:
             return None
-        return f"Temperature {round(target)} degrees."
+        return f"Temperature {target:g} degrees."
     if domain == "cover":
         if cover_is_open_close_only(entity_state):
             # Open/close-only: passive bank, the knob does nothing — say nothing.

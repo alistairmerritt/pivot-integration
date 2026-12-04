@@ -116,6 +116,8 @@ export interface TimerView {
   state: string;
   durationMin?: number;
   remainingSecs?: number;
+  /** Length of the timer shown, from the state's total_seconds attribute. */
+  totalSecs?: number;
 }
 
 export function readTimer(hass: HomeAssistant, suffix: string, nowMs: number): TimerView {
@@ -130,7 +132,14 @@ export function readTimer(hass: HomeAssistant, suffix: string, nowMs: number): T
   } else if (st.state === 'paused' && /^P\d+$/.test(end)) {
     remainingSecs = parseInt(end.slice(1), 10);
   }
-  return { enabled: true, state: st.state, durationMin: Number.isFinite(duration) ? duration : undefined, remainingSecs };
+  const total = Number(st.attributes?.total_seconds);
+  return {
+    enabled: true,
+    state: st.state,
+    durationMin: Number.isFinite(duration) ? duration : undefined,
+    remainingSecs,
+    totalSecs: Number.isFinite(total) && total > 0 ? total : undefined,
+  };
 }
 
 export function formatClock(totalSecs: number): string {
@@ -175,7 +184,9 @@ export function timerLabel(timer: TimerView, bankValue: number): string {
 
 /** Bar position for the timer bank: the time left while counting, the duration while idle. */
 export function timerBarValue(timer: TimerView, bankValue: number): number {
-  const total = timer.durationMin !== undefined ? timer.durationMin * 60 : undefined;
+  // The timer's own length; the dial's duration only if Pivot didn't give it
+  // (a voice timer alongside the dial's, or one under a minute, differ).
+  const total = timer.totalSecs ?? (timer.durationMin !== undefined ? timer.durationMin * 60 : undefined);
   if ((timer.state === 'running' || timer.state === 'paused') && timer.remainingSecs !== undefined && total) {
     // A voice timer can run longer than the stored duration; trust the gauge then.
     if (timer.remainingSecs <= total + 2) return clamp((timer.remainingSecs / total) * 100, 0, 100);
@@ -253,7 +264,8 @@ export function valueLabel(bank: BankView, timer: TimerView): string {
   }
   if (bank.domain === 'climate') {
     const temp = bank.bound!.attributes.temperature;
-    return temp === undefined || temp === null || temp === '' ? '' : `${Math.round(Number(temp))}°`;
+    // One decimal for a half degree: 21.5°, not 22°.
+    return temp === undefined || temp === null || temp === '' ? '' : `${Math.round(Number(temp) * 10) / 10}°`;
   }
   if (state === 'off') return 'Off';
   return rounded === 0 ? '' : `${rounded}%`;

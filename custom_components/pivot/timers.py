@@ -13,9 +13,10 @@ what the dial needs on top:
 - A timer left paused for 15 minutes is cancelled.
 - A press within 3 seconds of an alarm being stopped, or a timer being
   cancelled, does not start a new one.
-- Pivot keeps `select.<suffix>_timer_state`, `text.<suffix>_timer_end` and
-  the timer bank's gauge up to date from the timer list, so the dashboard
-  cards and any automations reading them keep working.
+- Pivot keeps `select.<suffix>_timer_state` (with the shown timer's length
+  in its `total_seconds` attribute), `text.<suffix>_timer_end` and the timer
+  bank's gauge up to date from the timer list, so the dashboard cards and any
+  automations reading them keep working.
 """
 from __future__ import annotations
 
@@ -50,6 +51,7 @@ from homeassistant.core import (
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -105,6 +107,11 @@ def firmware_version(sw_version: str | None) -> tuple[int, int, int] | None:
         return None
     major, minor, patch = (int(g) for g in match.groups())
     return major, minor, patch
+
+
+def timer_total_signal(entry: ConfigEntry) -> str:
+    """Dispatcher signal carrying the shown timer's length, for the state select."""
+    return f"{DOMAIN}_timer_total_{entry.entry_id}"
 
 
 def legacy_issue_id(entry: ConfigEntry) -> str:
@@ -189,6 +196,8 @@ class PivotTimer:
         self._expiry: dict[str, CALLBACK_TYPE] = {}
         self._refresh_later: CALLBACK_TYPE | None = None
         self._resends: list[CALLBACK_TYPE] = []
+        # Length (s) of the timer shown, published on the timer state select.
+        self.shown_total: int | None = None
         self._ended_at = 0.0
         self._lock = asyncio.Lock()
 
@@ -261,6 +270,9 @@ class PivotTimer:
                 event_filter=_automation_switched,
             ),
             async_track_time_interval(self.hass, self._on_interval, GAUGE_INTERVAL),
+            async_track_state_change_event(
+                self.hass, [self.duration_entity_id], self._on_duration
+            ),
             async_at_started(self.hass, self._on_started),
             self._detach,
             self._cancel_expiries,
@@ -326,12 +338,28 @@ class PivotTimer:
             self.refresh()
 
     @callback
+    def _on_duration(self, event: Event[EventStateChangedData]) -> None:
+        """Show a duration set elsewhere (a dashboard, an automation) on the
+        idle timer bank's gauge. The knob's own changes are sync writes: its
+        gauge is already there."""
+        new = event.data["new_state"]
+        if new is None or self._sync_contexts.is_sync_context(new.context):
+            return
+        if self.available and self.is_idle() and (bank := self.timer_bank()) is not None:
+            self.sync_idle_gauge(bank)
+
+    @callback
     def _subscribe(self) -> None:
         self._unsubscribe()
         timer_list = self._list()
         if timer_list is None:
             return
         self._unsub_updates = timer_list.async_subscribe_updates(self._on_update)
+        # A timer already paused (Pivot was reloaded, say by a change in
+        # Configure) still gets its 15 minutes, counted from now.
+        for timer in timer_list.timers:
+            if timer.status == TimerStatus.PAUSED and timer.timer_id not in self._expiry:
+                self._schedule_expiry(timer.timer_id)
         self.refresh()
 
     @callback
@@ -499,6 +527,10 @@ class PivotTimer:
             return
         shown = self.shown()
         now = dt_util.utcnow()
+        length = round(shown.timer.total_duration.total_seconds()) if shown.timer is not None else None
+        if length != self.shown_total:
+            self.shown_total = length
+            async_dispatcher_send(self.hass, timer_total_signal(self.entry), length)
         if shown.timer is None:
             end = ""
         elif shown.state == "running" and shown.timer.finishes_at is not None:

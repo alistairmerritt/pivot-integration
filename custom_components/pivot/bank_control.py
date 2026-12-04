@@ -229,12 +229,15 @@ def setup_bank_control_listener(
                 duration = max(int(min_val), min(int(max_val), max(1, duration)))
             except (ValueError, TypeError):
                 return
+            # A sync write: the gauge is already where the knob left it, so
+            # the timer doesn't move it again (timers.py, _on_duration).
             entry.async_create_background_task(
                 hass,
                 hass.services.async_call(
                     "number", "set_value",
                     {"entity_id": duration_eid, "value": duration},
                     blocking=False,
+                    context=sync_contexts.new_context(),
                 ),
                 name="pivot_set_timer_duration",
             )

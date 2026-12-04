@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../src/index';
 import type { HomeAssistant } from '../src/types';
 import { S, makeHass } from './hass';
@@ -87,6 +87,43 @@ describe('pivot-bank-card', () => {
     const { root, hass } = await mount('pivot-bank-card', { bank: 4 }, makeHass({ [`number.${S}_active_bank`]: { state: '4' } }));
     (root.querySelectorAll('.preset')[3] as HTMLElement).click();
     expect(hass.calls).toEqual([{ domain: 'number', service: 'set_value', data: { entity_id: `number.${S}_bank_4_value`, value: 100 } }]);
+  });
+
+  it('a preset on the active timer bank with Control Mode off sets the duration directly', async () => {
+    // The integration ignores bank values outside Control Mode.
+    const { root, hass } = await mount(
+      'pivot-bank-card', { bank: 4 },
+      makeHass({ [`number.${S}_active_bank`]: { state: '4' }, [`switch.${S}_control_mode`]: { state: 'off' } }),
+    );
+    (root.querySelectorAll('.preset')[3] as HTMLElement).click();
+    expect(hass.calls).toEqual([
+      { domain: 'number', service: 'set_value', data: { entity_id: `number.${S}_timer_duration`, value: 60 } },
+      { domain: 'number', service: 'set_value', data: { entity_id: `number.${S}_bank_4_value`, value: 100 } },
+    ]);
+  });
+
+  it("Repeat waits 3 s from when it saw the alarm stop, whatever Home Assistant's clock says", async () => {
+    vi.useFakeTimers();
+    try {
+      const id = `select.${S}_timer_state`;
+      const hass = makeHass({ [id]: { state: 'alerting' } });
+      const { root } = await mount('pivot-bank-card', { bank: 4 }, hass);
+      const repeat = [...root.querySelectorAll('button')].find((b) => b.textContent?.includes('Repeat')) as HTMLElement;
+      repeat.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hass.calls).toHaveLength(1); // the stop
+      // Idle, with Home Assistant's clock a minute behind this one.
+      hass.states[id] = { ...hass.states[id], state: 'idle', last_changed: new Date(Date.now() - 60_000).toISOString() };
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(hass.calls).toHaveLength(1); // Pivot would ignore a start yet
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(hass.calls).toEqual([
+        { domain: 'pivot', service: 'timer_toggle', data: { device: S, bank: 4 } },
+        { domain: 'pivot', service: 'timer_toggle', data: { device: S, bank: 4 } },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('explains disabled timer entities instead of showing dead controls', async () => {

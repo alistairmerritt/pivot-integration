@@ -72,9 +72,12 @@ describe('value label', () => {
     expect(label({ ...o, [`number.${S}_bank_3_value`]: { state: '100' } }, 3)).toBe('Open');
     expect(label({ ...o, [`number.${S}_bank_3_value`]: { state: '42.4' } }, 3)).toBe('42% Open');
   });
-  it('target temperature for climate', () => {
-    const o = { [`text.${S}_bank_3_entity`]: { state: 'climate.room' }, 'climate.room': { state: 'cool', attributes: { temperature: 21.6 } } };
-    expect(label(o, 3)).toBe('22°');
+  it('target temperature for climate, to the tenth it is set to', () => {
+    const at = (temperature: number) =>
+      label({ [`text.${S}_bank_3_entity`]: { state: 'climate.room' }, 'climate.room': { state: 'cool', attributes: { temperature } } }, 3);
+    expect(at(22)).toBe('22°');
+    expect(at(21.5)).toBe('21.5°');
+    expect(at(21.6)).toBe('21.6°');
   });
 });
 
@@ -110,6 +113,17 @@ describe('timer', () => {
     expect(timerBarValue({ enabled: true, state: 'idle', durationMin: 60 }, 0)).toBe(100);
     // A voice timer longer than the stored duration: trust the gauge.
     expect(timerBarValue({ enabled: true, state: 'running', durationMin: 5, remainingSecs: 900 }, 37)).toBe(37);
+  });
+  it('measures the timer bar against the timer shown, not the dial duration', () => {
+    // A 30-second voice timer, with the dial set to 25 minutes.
+    expect(timerBarValue({ enabled: true, state: 'running', durationMin: 25, remainingSecs: 15, totalSecs: 30 }, 100)).toBeCloseTo(50);
+    // A 5-minute voice timer shown ahead of the dial's own 25.
+    expect(timerBarValue({ enabled: true, state: 'paused', durationMin: 25, remainingSecs: 240, totalSecs: 300 }, 100)).toBeCloseTo(80);
+  });
+  it('reads the length of the shown timer from the timer state', () => {
+    const hass = makeHass({ [`select.${S}_timer_state`]: { state: 'running', attributes: { total_seconds: 30 } } });
+    expect(readTimer(hass, S, NOW).totalSecs).toBe(30);
+    expect(readTimer(makeHass(), S, NOW).totalSecs).toBeUndefined();
   });
   it('highlights the preset matching the duration', () => {
     expect(selectedPreset({ enabled: true, state: 'idle', durationMin: 30 }, 0)).toBe(30);

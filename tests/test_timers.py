@@ -624,3 +624,53 @@ async def test_the_end_time_is_in_whole_seconds(rig):
     await rig.press()
     assert "." not in rig.state(END)
     assert dt_util.parse_datetime(rig.state(END)) is not None
+
+
+# ── Fourth review ──────────────────────────────────────────────────────────
+
+
+async def test_a_timer_paused_when_pivot_reloads_is_still_cancelled_after_15_minutes(rig):
+    await rig.press()
+    await rig.press()  # paused
+    # Any change in Configure reloads Pivot.
+    assert await rig.hass.config_entries.async_reload(rig.entry.entry_id)
+    await rig.settle()
+    await rig.settle(14 * 60)
+    assert len(rig.live) == 1
+    await rig.settle(61)
+    assert rig.live == []
+
+
+async def test_the_timer_state_carries_the_length_of_the_timer_shown(rig):
+    def total():
+        return rig.hass.states.get(STATE).attributes.get("total_seconds")
+
+    assert total() is None
+    await rig.press()  # the dial's 25 minutes
+    assert total() == 25 * 60
+    await rig.say("set a 30 second timer")  # shown first: it finishes first
+    assert total() == 30
+    await rig.settle(31)
+    assert total() == 25 * 60
+    await rig.press("long_press")
+    assert rig.state(STATE) == "idle"
+    assert total() is None
+
+
+async def test_a_duration_set_in_home_assistant_moves_the_idle_gauge(rig):
+    await rig.hass.services.async_call("number", "set_value", {"entity_id": DURATION, "value": 60}, blocking=True)
+    await rig.settle()
+    assert float(rig.state(GAUGE)) == 100
+    # Not while a timer runs: the gauge follows the timer then.
+    await rig.press()
+    await rig.settle(6 * 60)  # 54 of 60 minutes left
+    await rig.hass.services.async_call("number", "set_value", {"entity_id": DURATION, "value": 1}, blocking=True)
+    await rig.settle()
+    assert float(rig.state(GAUGE)) == pytest.approx(90, abs=1)
+
+
+async def test_the_knob_is_not_snapped_back_as_it_sets_the_duration(rig):
+    # 50 is 30.5 minutes, set as 30; the gauge stays where the knob put it.
+    await rig.knob(50)
+    assert float(rig.state(DURATION)) == 30
+    assert float(rig.state(GAUGE)) == 50

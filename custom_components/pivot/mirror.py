@@ -22,8 +22,13 @@ def setup_mirror_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
     suffix = entry.data[CONF_DEVICE_SUFFIX]
     unsubs = []
 
-    def _apply_mirror_for_bank(bank: int) -> None:
-        """Check mirror state for one bank and write hex to color text entity."""
+    def _apply_mirror_for_bank(bank: int, reassigned: bool = False) -> None:
+        """Check mirror state for one bank and write hex to color text entity.
+
+        A mirrored colour belongs to the light it came from. With the bank
+        `reassigned` (pointed at another entity), it is not kept while the
+        new light is off or has no colour: the bank shows its own colour.
+        """
         mirror_switch_id = make_entity_id("switch", suffix, f"bank_{bank + 1}_mirror_light")
         bank_entity_id = make_entity_id("text", suffix, f"bank_{bank + 1}_entity")
         color_text_id = make_entity_id("text", suffix, f"bank_{bank + 1}_color")
@@ -48,12 +53,11 @@ def setup_mirror_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
                 name="pivot_mirror_write",
             )
 
-        mirror_state = hass.states.get(mirror_switch_id)
-        if not mirror_state or mirror_state.state != "on":
-            # Mirror turned off — restore the configured color to the display entity too
+        @callback
+        def _show_configured() -> None:
             current = hass.states.get(color_text_id)
             if not current or current.state.upper() != configured_hex.upper():
-                _LOGGER.debug("Pivot mirror: bank %d mirror off, restoring user color %s", bank, configured_hex)
+                _LOGGER.debug("Pivot mirror: bank %d showing its own color %s", bank, configured_hex)
                 entry.async_create_background_task(
                     hass,
                     hass.services.async_call(
@@ -63,23 +67,25 @@ def setup_mirror_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
                     ),
                     name="pivot_mirror_write",
                 )
-            return
 
         bank_entity_state = hass.states.get(bank_entity_id)
-        if not bank_entity_state or bank_entity_state.state in ("", "unknown", "unavailable"):
-            return  # no entity assigned
-
-        assigned = bank_entity_state.state
-        if not assigned.startswith("light."):
-            return  # not a light
+        assigned = bank_entity_state.state if bank_entity_state else ""
+        mirror_state = hass.states.get(mirror_switch_id)
+        if not mirror_state or mirror_state.state != "on" or not assigned.startswith("light."):
+            # Mirror off, or nothing to mirror: the bank's own colour. Not a
+            # light any more (reassigned) included: the card shows no mirror
+            # switch then, so a mirrored colour would be stuck.
+            _show_configured()
+            return
 
         light_state = hass.states.get(assigned)
-        if not light_state or light_state.state != "on":
-            return  # light is off — leave bank color as-is
-
-        rgb = light_state.attributes.get("rgb_color")
-        if not rgb or len(rgb) != 3:
-            return  # no RGB color available
+        rgb = light_state.attributes.get("rgb_color") if light_state else None
+        if not light_state or light_state.state != "on" or not rgb or len(rgb) != 3:
+            # Off, or no colour to show: keep the colour the light last had,
+            # unless the bank has just been pointed at it.
+            if reassigned:
+                _show_configured()
+            return
 
         hex_color = rgb_to_hex(int(rgb[0]), int(rgb[1]), int(rgb[2]))
 
@@ -142,7 +148,12 @@ def setup_mirror_listeners(hass: HomeAssistant, entry: ConfigEntry) -> list:
     @callback
     def _on_bank_entity_change(event) -> None:
         _register_light_watchers()
-        _on_any_change(event)
+        changed = event.data.get("entity_id")
+        for bank in range(NUM_BANKS):
+            _apply_mirror_for_bank(
+                bank,
+                reassigned=changed == make_entity_id("text", suffix, f"bank_{bank + 1}_entity"),
+            )
 
     bank_entity_ids = [
         make_entity_id("text", suffix, f"bank_{bank + 1}_entity")

@@ -468,3 +468,35 @@ async def test_bad_hex_colour_is_rejected(hass):
     await hass.async_block_till_done()
 
     assert pushes == [], "a non-hex colour must not be pushed to the device"
+
+
+async def test_a_mirrored_colour_goes_with_the_light(hass, setup_pivot):
+    """Pointing a mirroring bank at something else puts its own colour back:
+    the card shows no mirror switch for a non-light bank to turn off."""
+    color = f"text.{SUFFIX}_bank_1_color"
+    configured = hass.states.get(f"text.{SUFFIX}_bank_1_configured_color").state
+
+    async def assign(entity_id):
+        await hass.services.async_call("text", "set_value", {"entity_id": f"text.{SUFFIX}_bank_1_entity", "value": entity_id}, blocking=True)
+        await hass.async_block_till_done()
+
+    hass.states.async_set("light.rgb", "on", {"rgb_color": (171, 52, 18)})
+    hass.states.async_set("light.lamp", "off", {})
+    await assign("light.rgb")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": f"switch.{SUFFIX}_bank_1_mirror_light"}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(color).state == MIRRORED
+
+    # The light going off keeps its last colour on the ring.
+    hass.states.async_set("light.rgb", "off", {})
+    await hass.async_block_till_done()
+    assert hass.states.get(color).state == MIRRORED
+
+    await assign("switch.fan")
+    assert hass.states.get(color).state == configured
+    hass.states.async_set("light.rgb", "on", {"rgb_color": (171, 52, 18)})
+    await assign("light.rgb")
+    assert hass.states.get(color).state == MIRRORED
+    # Another light, off: nothing of it to show yet.
+    await assign("light.lamp")
+    assert hass.states.get(color).state == configured
