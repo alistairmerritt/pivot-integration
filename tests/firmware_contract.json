@@ -1,0 +1,108 @@
+{
+  "actions": {
+    "pivot_sync_settings": {
+      "bank_mirror_1_in": "bool",
+      "bank_mirror_2_in": "bool",
+      "bank_mirror_3_in": "bool",
+      "bank_mirror_4_in": "bool",
+      "bank_passive_1_in": "bool",
+      "bank_passive_2_in": "bool",
+      "bank_passive_3_in": "bool",
+      "bank_passive_4_in": "bool",
+      "control_mode_in": "bool",
+      "dim_when_idle_in": "bool",
+      "show_control_value_in": "bool"
+    },
+    "pivot_sync_settings_v2": {
+      "active_bank_in": "int",
+      "bank_color_1_in": "string",
+      "bank_color_2_in": "string",
+      "bank_color_3_in": "string",
+      "bank_color_4_in": "string",
+      "bank_configured_color_1_in": "string",
+      "bank_configured_color_2_in": "string",
+      "bank_configured_color_3_in": "string",
+      "bank_configured_color_4_in": "string",
+      "bank_mirror_1_in": "bool",
+      "bank_mirror_2_in": "bool",
+      "bank_mirror_3_in": "bool",
+      "bank_mirror_4_in": "bool",
+      "bank_passive_1_in": "bool",
+      "bank_passive_2_in": "bool",
+      "bank_passive_3_in": "bool",
+      "bank_passive_4_in": "bool",
+      "bank_value_1_in": "float",
+      "bank_value_2_in": "float",
+      "bank_value_3_in": "float",
+      "bank_value_4_in": "float",
+      "control_mode_in": "bool",
+      "dim_when_idle_in": "bool",
+      "show_control_value_in": "bool"
+    }
+  },
+  "button_event_types": [
+    "single_press",
+    "double_press",
+    "triple_press",
+    "long_press",
+    "easter_egg_press"
+  ],
+  "reads": [
+    "binary_sensor.{suffix}_bank_1_passive",
+    "binary_sensor.{suffix}_bank_2_passive",
+    "binary_sensor.{suffix}_bank_3_passive",
+    "binary_sensor.{suffix}_bank_4_passive",
+    "number.{suffix}_active_bank",
+    "number.{suffix}_bank_1_value",
+    "number.{suffix}_bank_2_value",
+    "number.{suffix}_bank_3_value",
+    "number.{suffix}_bank_4_value",
+    "switch.{suffix}_bank_1_mirror_light",
+    "switch.{suffix}_bank_2_mirror_light",
+    "switch.{suffix}_bank_3_mirror_light",
+    "switch.{suffix}_bank_4_mirror_light",
+    "switch.{suffix}_control_mode",
+    "switch.{suffix}_dim_when_idle",
+    "switch.{suffix}_show_control_value",
+    "text.{suffix}_bank_1_color",
+    "text.{suffix}_bank_1_configured_color",
+    "text.{suffix}_bank_2_color",
+    "text.{suffix}_bank_2_configured_color",
+    "text.{suffix}_bank_3_color",
+    "text.{suffix}_bank_3_configured_color",
+    "text.{suffix}_bank_4_color",
+    "text.{suffix}_bank_4_configured_color"
+  ],
+  "suffix_sensor": "Pivot device suffix",
+  "version": "0.0.37",
+  "writes": [
+    {
+      "action": "number.set_value",
+      "entity_id": "number.{suffix}_active_bank"
+    },
+    {
+      "action": "number.set_value",
+      "entity_id": "number.{suffix}_bank_1_value"
+    },
+    {
+      "action": "number.set_value",
+      "entity_id": "number.{suffix}_bank_2_value"
+    },
+    {
+      "action": "number.set_value",
+      "entity_id": "number.{suffix}_bank_3_value"
+    },
+    {
+      "action": "number.set_value",
+      "entity_id": "number.{suffix}_bank_4_value"
+    },
+    {
+      "action": "switch.turn_off",
+      "entity_id": "switch.{suffix}_control_mode"
+    },
+    {
+      "action": "switch.turn_on",
+      "entity_id": "switch.{suffix}_control_mode"
+    }
+  ]
+}
