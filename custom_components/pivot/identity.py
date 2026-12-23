@@ -155,11 +155,15 @@ def setup_identity_check(hass: HomeAssistant, entry: ConfigEntry) -> list[CALLBA
             # Every other dial reports a value, and none is this suffix.
             ir.async_delete_issue(hass, DOMAIN, shared_id)
 
+    tracked: set[str] = set()
+
     @callback
     def _track() -> None:
         while tracker:
             tracker.pop()()
         sensors = suffix_sensors(hass)
+        tracked.clear()
+        tracked.update(sensors)
         if sensors:
             tracker.append(
                 async_track_state_change_event(hass, list(sensors), _on_sensor_changed)
@@ -171,9 +175,16 @@ def setup_identity_check(hass: HomeAssistant, entry: ConfigEntry) -> list[CALLBA
 
     @callback
     def _on_registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """A suffix sensor added, removed or renamed. Every other registry
+        change is ignored without a rescan: there are many, on a busy system."""
         entity_id = event.data.get("entity_id") or ""
-        if not entity_id.startswith("sensor."):
-            return
+        old_entity_id = event.data.get("old_entity_id")
+        if entity_id not in tracked and old_entity_id not in tracked:
+            if not entity_id.startswith("sensor."):
+                return
+            reg = er.async_get(hass).async_get(entity_id)
+            if reg is None or reg.platform != "esphome" or not _is_suffix_sensor(reg):
+                return
         _track()
         _check()
 

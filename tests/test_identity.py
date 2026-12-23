@@ -263,3 +263,31 @@ async def test_reconfigure_refuses_a_device_built_with_another_suffix(hass):
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_DEVICE_ID: same.id})
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_DEVICE_ID] == same.id
+
+
+# --- review pass: registry events ------------------------------------------
+
+async def test_other_registry_changes_do_not_rescan(hass, monkeypatch):
+    from custom_components.pivot import identity
+
+    device, _ = await _vpe(hass, "kitchen", "aa:00:00:00:05:01", SUFFIX)
+    await _pivot(hass, device)
+    scans = []
+    real = identity.suffix_sensors
+    monkeypatch.setattr(identity, "suffix_sensors", lambda h: scans.append(1) or real(h))
+
+    reg = er.async_get(hass)
+    for n in range(20):
+        reg.async_get_or_create("sensor", "other", f"unrelated-{n}", suggested_object_id=f"unrelated_{n}")
+    await hass.async_block_till_done()
+    assert scans == []
+
+
+async def test_a_renamed_suffix_sensor_is_still_followed(hass):
+    device, sensor = await _vpe(hass, "white", "aa:00:00:00:05:02", SUFFIX)
+    entry = await _pivot(hass, device)
+    er.async_get(hass).async_update_entity(sensor, new_entity_id="sensor.white_dial_suffix")
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.white_dial_suffix", "ha_voice_other")
+    await hass.async_block_till_done()
+    assert _issue(hass, mismatch_issue_id(entry)) is not None
