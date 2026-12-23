@@ -69,3 +69,13 @@ async def test_saved_timer_state_that_no_longer_exists_starts_idle(hass):
     mock_restore_cache(hass, (State(f"select.{SUFFIX}_timer_state", "counting"),))
     await _setup(hass)
     assert hass.states.get(f"select.{SUFFIX}_timer_state").state == "idle"
+
+
+async def test_a_saved_fractional_active_bank_is_rounded(hass):
+    mock_restore_cache_with_extra_data(hass, (
+        (State(f"number.{SUFFIX}_active_bank", "2.5"),
+         {"native_value": 2.5, "native_min_value": 1, "native_max_value": 4,
+          "native_step": 1, "native_unit_of_measurement": None}),
+    ))
+    await _setup(hass)
+    assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 3

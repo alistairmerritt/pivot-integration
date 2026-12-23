@@ -433,3 +433,24 @@ async def test_an_interrupted_update_leaves_a_working_dial(hass):
     dial.connect()
     await hass.async_block_till_done()
     assert ir.async_get(hass).async_get_issue(DOMAIN, firmware_issue_id(entry)) is None
+
+
+# ── Active bank: whole banks only ──────────────────────────────────────────
+
+async def test_a_fractional_active_bank_means_the_same_bank_everywhere(hass):
+    """2.5 was bank 2 to Pivot and bank 3 to the firmware (which rounds)."""
+    _, dial = await _ready(hass)
+    hass.states.async_set("light.desk", "off")
+    await _set(hass, "text", "set_value", f"text.{SUFFIX}_bank_3_entity", value="light.desk")
+    calls = async_mock_service(hass, "light", "turn_on")
+
+    await _set(hass, "number", "set_value", f"number.{SUFFIX}_active_bank", value=2.5)
+    assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 3
+    assert dial.state.active_bank == 2  # bank 3, 0-based
+
+    await dial.turn(2)
+    assert [c.data["entity_id"] for c in calls] == ["light.desk"]
+
+    await _set(hass, "number", "set_value", f"number.{SUFFIX}_active_bank", value=1.4)
+    assert float(hass.states.get(f"number.{SUFFIX}_active_bank").state) == 1
+    assert dial.state.active_bank == 0

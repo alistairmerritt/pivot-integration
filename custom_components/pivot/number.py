@@ -41,6 +41,14 @@ class PivotNumber(PivotEntity, RestoreNumber):
         self._attr_native_unit_of_measurement = definition.get("unit")
         self._attr_native_value: float = definition["initial"]
         self._attr_mode = NumberMode.BOX if definition.get("mode") == "box" else NumberMode.SLIDER
+        self._whole: bool = definition.get("whole", False)
+
+    def _clamp(self, value: float) -> float:
+        if self._whole:
+            # Half away from zero, as the firmware's round() does (Python's
+            # round() would take 2.5 to 2).
+            value = float(math.floor(value + 0.5))
+        return max(self._attr_native_min_value, min(self._attr_native_max_value, value))
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -48,10 +56,7 @@ class PivotNumber(PivotEntity, RestoreNumber):
             if last_data.native_value is not None:
                 restored = float(last_data.native_value)
                 if not math.isnan(restored) and not math.isinf(restored):
-                    self._attr_native_value = max(
-                        self._attr_native_min_value,
-                        min(self._attr_native_max_value, restored)
-                    )
+                    self._attr_native_value = self._clamp(restored)
 
     @property
     def native_value(self) -> float:
@@ -60,8 +65,5 @@ class PivotNumber(PivotEntity, RestoreNumber):
     async def async_set_native_value(self, value: float) -> None:
         if math.isnan(value) or math.isinf(value):
             return
-        self._attr_native_value = max(
-            self._attr_native_min_value,
-            min(self._attr_native_max_value, value)
-        )
+        self._attr_native_value = self._clamp(value)
         self.async_write_ha_state()

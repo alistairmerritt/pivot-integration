@@ -159,6 +159,11 @@ def get_number_definitions(suffix: str) -> list[dict]:
         "unit": None,
         "initial": 1.0,
         "mode": "box",
+        # Whole banks only. Home Assistant accepts 2.5 here (it checks the
+        # range, not the step); Pivot read that as bank 2 and the firmware,
+        # which rounds, as bank 3, so the dial and Home Assistant acted on
+        # different banks.
+        "whole": True,
     })
 
     return defs
