@@ -124,6 +124,12 @@ def setup_button_event_listener(
                 old_state.state if old_state else None,
             )
             return
+        # An event entity's state is the time of its last event, so a press
+        # always changes it. The same time with new attributes is Home
+        # Assistant rewriting the entity (renamed, new icon, device renamed),
+        # not a press: acting on it toggled the active bank's entity.
+        if old_state.state == new_state.state:
+            return
 
         press_type = new_state.attributes.get("event_type")
         if not press_type:
