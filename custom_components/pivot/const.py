@@ -44,6 +44,12 @@ BANK_COLORS_RGB = {
     3: (200, 0, 255),
 }
 
+# What a bank colour entity accepts. The firmware reads these as #RRGGBB and
+# turns any character that isn't a hex digit into 0, so "red" or "#GGGGGG"
+# would show as black (or a wrong colour) on the ring. Home Assistant rejects
+# a value that doesn't match before it reaches the device.
+HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
+
 # Default hex colours per bank — used to restore when mirror is turned off
 BANK_COLORS_HEX = {
     0: "#2889FF",  # Blue
@@ -308,6 +314,7 @@ def get_color_text_definitions(suffix: str) -> list[dict]:
             "icon": "mdi:palette",
             "initial": BANK_COLORS_HEX[bank],
             "max_length": 7,
+            "pattern": HEX_COLOR_PATTERN,
             "entity_category": "diagnostic",  # tucked away in UI but enabled so firmware can read it
         }
         for bank in range(NUM_BANKS)
@@ -332,6 +339,7 @@ def get_configured_color_text_definitions(suffix: str) -> list[dict]:
             "icon": "mdi:palette-outline",
             "initial": BANK_COLORS_HEX[bank],
             "max_length": 7,
+            "pattern": HEX_COLOR_PATTERN,
             "entity_category": "diagnostic",  # tucked away but always enabled so firmware can read it
         }
         for bank in range(NUM_BANKS)
