@@ -5,7 +5,7 @@ import logging
 
 from homeassistant.core import HomeAssistant
 
-from .entity_mappings import climate_target, cover_is_open_close_only
+from .entity_mappings import climate_target, cover_is_open_close_only, number_target
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,8 +50,14 @@ def format_value_announcement(hass: HomeAssistant, bank_entity: str, bank_value:
     if domain == "fan":
         return f"Speed {round(bank_value)} percent."
     if domain in ("number", "input_number"):
+        # The value the knob set, as for climate. The entity's own state can
+        # still be the old value when this is spoken (a slow device), and an
+        # input_number's state reads "47.0", which is spoken as "47 point 0".
+        target = number_target(entity_state, bank_value)
+        if target is None:
+            return None
         unit = entity_state.attributes.get("unit_of_measurement") or ""
-        return f"Set to {entity_state.state}{' ' + unit if unit else ''}."
+        return f"Set to {target:g}{' ' + unit if unit else ''}."
     return None
 
 

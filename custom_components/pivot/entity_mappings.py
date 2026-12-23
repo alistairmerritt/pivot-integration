@@ -73,6 +73,25 @@ def climate_target(state: State, value: float) -> float | None:
     return round(max(min_temp, min(max_temp, temp)), 2)
 
 
+def number_target(state: State, value: float) -> float | None:
+    """The value a 0-100 knob value sets on a number or input_number.
+
+    Across the entity's min-max range, snapped to its step, as Home Assistant
+    would otherwise reject it. None when the range can't be read. Value
+    announcements say this same number.
+    """
+    try:
+        min_val = float(state.attributes.get("min", 0))
+        max_val = float(state.attributes.get("max", 100))
+        step = float(state.attributes.get("step", 1))
+    except (ValueError, TypeError):
+        return None
+    scaled = min_val + (value / 100.0) * (max_val - min_val)
+    if step > 0:
+        scaled = round(round(scaled / step) * step, 10)
+    return round(max(min_val, min(max_val, scaled)), 2)
+
+
 def bank_is_passive(hass: HomeAssistant, entity_id: str) -> bool:
     """Return True if the knob has no value to control for this entity."""
     domain = entity_id.split(".")[0] if "." in entity_id else ""
@@ -170,17 +189,10 @@ async def apply_value_to_entity(
         state = hass.states.get(entity_id)
         if state is None:
             return
-        try:
-            min_val = float(state.attributes.get("min", 0))
-            max_val = float(state.attributes.get("max", 100))
-            step = float(state.attributes.get("step", 1))
-        except (ValueError, TypeError):
+        # Snapped to the entity's own step size to avoid rejection from HA validation
+        scaled = number_target(state, value)
+        if scaled is None:
             return
-        scaled = min_val + (value / 100.0) * (max_val - min_val)
-        # Snap to the entity's own step size to avoid rejection from HA validation
-        if step > 0:
-            scaled = round(round(scaled / step) * step, 10)
-        scaled = round(max(min_val, min(max_val, scaled)), 2)
         await hass.services.async_call(
             domain, "set_value",
             {"entity_id": entity_id, "value": scaled},
