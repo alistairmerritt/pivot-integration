@@ -1,14 +1,19 @@
 """Push Pivot settings directly to the device via an ESPHome action.
 
-The ESPHome state subscription cannot be relied on for startup correctness:
-Home Assistant's ESPHome integration forwards only genuine state *changes*
-to the device — entity-addition events (old_state=None) and same-state
-writes are dropped. A device that connects and subscribes before Pivot's
-entities are restored (typical during HA startup) therefore never receives
-their values, and nothing self-heals until the user toggles a setting.
+The ESPHome state subscription cannot be relied on for startup correctness.
+Home Assistant's ESPHome integration forwards only state *changes* to the
+device, and drops same-state writes. Before Home Assistant 2026.12 it also
+dropped entity-addition events (old_state=None), so a device that connected
+and subscribed before Pivot's entities were restored (typical during HA
+startup) never received their values, and nothing self-healed until the user
+toggled a setting. 2026.12 (components/esphome/manager.py) now sends an
+entity that appears after the subscription, which closes most of that hole;
+the push remains the guarantee, for an entity restored to the value the
+device already had cached before a restart changed it, and for an entity
+that is unavailable or disabled when the device subscribes.
 
-This module closes that hole by pushing all settings explicitly through the
-firmware's `pivot_sync_settings` user-defined action.
+This module pushes all settings explicitly through the firmware's
+`pivot_sync_settings` user-defined action.
 
 Timing is the hard part. The push needs two things that are NOT guaranteed to
 be true when EVENT_HOMEASSISTANT_STARTED fires:
