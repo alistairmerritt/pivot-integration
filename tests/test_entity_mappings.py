@@ -1,4 +1,5 @@
 """Tests for the 0-100 value mapping layer and sync-context tracking."""
+import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.pivot.entity_mappings import (
@@ -180,3 +181,30 @@ async def test_sync_positional_cover_without_position_is_not_guessed(hass):
     hass.states.async_set("cover.blind", "open", {"supported_features": 15})
     await sync_value_from_entity(hass, "cover", "cover.blind", "number.gauge", tracker)
     assert not calls
+
+
+# --- Malformed attributes from other integrations -------------------------
+# A third-party entity can report a brightness, position or volume that is
+# not a number. The sync used to raise inside a background task (logged as an
+# unhandled error on every change of that entity); now it leaves the gauge.
+
+@pytest.mark.parametrize(
+    ("entity_id", "state", "attrs"),
+    [
+        ("light.bad", "on", {"brightness": "bright"}),
+        ("light.inf", "on", {"brightness": float("inf")}),
+        ("light.nan", "on", {"brightness": float("nan")}),
+        ("fan.bad", "on", {"percentage": [50]}),
+        ("climate.bad", "heat", {"temperature": "warm", "min_temp": 7, "max_temp": 35,
+                                 "supported_features": 1}),
+        ("media_player.bad", "playing", {"volume_level": "loud"}),
+        ("cover.bad", "open", {"current_position": "half", "supported_features": 15}),
+    ],
+)
+async def test_sync_ignores_values_that_are_not_numbers(hass, entity_id, state, attrs):
+    hass.states.async_set(entity_id, state, attrs)
+    writes = async_mock_service(hass, "number", "set_value")
+    await sync_value_from_entity(
+        hass, entity_id.split(".")[0], entity_id, "number.x_bank_1_value", SyncContextTracker()
+    )
+    assert writes == []

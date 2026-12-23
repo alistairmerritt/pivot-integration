@@ -118,5 +118,12 @@ class PivotBankColorLight(PivotEntity, LightEntity):
         last_state = await self.async_get_last_state()
         if last_state and last_state.attributes.get("rgb_color"):
             rgb = last_state.attributes["rgb_color"]
-            self._rgb = (int(rgb[0]), int(rgb[1]), int(rgb[2]))
+            try:
+                restored = tuple(max(0, min(255, int(c))) for c in rgb)
+            except (TypeError, ValueError):
+                restored = ()
+            # A saved colour Pivot can't read keeps the bank's default rather
+            # than stopping the entity from being added at all.
+            if len(restored) == 3:
+                self._rgb = restored  # type: ignore[assignment]
             self._is_on = last_state.state != "off"

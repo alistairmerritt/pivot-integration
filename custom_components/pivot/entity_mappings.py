@@ -212,80 +212,88 @@ async def sync_value_from_entity(
 
     synced_value: float | None = None
 
-    if domain == "light":
-        if state.state == "off":
-            synced_value = 0.0
-        else:
-            brightness = state.attributes.get("brightness")
-            if brightness is not None:
-                synced_value = round(float(brightness) / 255 * 100)
+    # Attributes come from whatever integration owns the entity, so a
+    # brightness, position or volume is not guaranteed to be a number.
+    # One that isn't leaves the gauge as it is.
+    try:
+        if domain == "light":
+            if state.state == "off":
+                synced_value = 0.0
             else:
-                # Light is on but has no brightness attribute (non-dimmable).
-                # Report 100% so the knob reflects "fully on" rather than 0%.
+                brightness = state.attributes.get("brightness")
+                if brightness is not None:
+                    synced_value = round(float(brightness) / 255 * 100)
+                else:
+                    # Light is on but has no brightness attribute (non-dimmable).
+                    # Report 100% so the knob reflects "fully on" rather than 0%.
+                    synced_value = 100.0
+        elif domain == "fan":
+            pct = state.attributes.get("percentage")
+            if pct is not None:
+                synced_value = round(float(pct))
+        elif domain == "climate":
+            temp = state.attributes.get("temperature")
+            if climate_is_range_only(state):
+                # Passive bank: nothing for the knob to show. Zero keeps the ring
+                # off rather than holding the previous entity's value.
+                synced_value = 0.0
+            elif temp is not None:
+                try:
+                    min_temp = float(state.attributes.get("min_temp", 16))
+                    max_temp = float(state.attributes.get("max_temp", 30))
+                except (ValueError, TypeError):
+                    # Cannot determine range — skip sync rather than using a
+                    # hardcoded Celsius fallback that may be wrong for Fahrenheit.
+                    return
+                if max_temp > min_temp:
+                    synced_value = round((float(temp) - min_temp) / (max_temp - min_temp) * 100)
+                else:
+                    synced_value = 0.0
+        elif domain == "media_player":
+            vol = state.attributes.get("volume_level")
+            if vol is not None:
+                synced_value = round(float(vol) * 100)
+        elif domain == "cover":
+            pos = state.attributes.get("current_position")
+            if pos is not None:
+                synced_value = round(float(pos))
+            # Open/close-only cover with no position (e.g. a garage door): show
+            # open/closed as a full/empty ring. Display only — the bank is
+            # passive. Leave the gauge alone while it is moving; the settled state
+            # syncs it. A cover that CAN take a position but isn't reporting one
+            # keeps its gauge — a guessed 100 would send it to ~98% on the next
+            # detent.
+            elif cover_is_open_close_only(state):
+                if state.state == "open":
+                    synced_value = 100.0
+                elif state.state == "closed":
+                    synced_value = 0.0
+        elif domain in STATEFUL_PASSIVE_DOMAINS:
+            # Switch / input_boolean: display only (passive bank) — full ring
+            # when on, off when off. Unknown/unavailable leave the gauge alone.
+            if state.state == "on":
                 synced_value = 100.0
-    elif domain == "fan":
-        pct = state.attributes.get("percentage")
-        if pct is not None:
-            synced_value = round(float(pct))
-    elif domain == "climate":
-        temp = state.attributes.get("temperature")
-        if climate_is_range_only(state):
-            # Passive bank: nothing for the knob to show. Zero keeps the ring
-            # off rather than holding the previous entity's value.
-            synced_value = 0.0
-        elif temp is not None:
+            elif state.state == "off":
+                synced_value = 0.0
+        elif domain in ("input_number", "number"):
             try:
-                min_temp = float(state.attributes.get("min_temp", 16))
-                max_temp = float(state.attributes.get("max_temp", 30))
+                raw = float(state.state)
             except (ValueError, TypeError):
-                # Cannot determine range — skip sync rather than using a
-                # hardcoded Celsius fallback that may be wrong for Fahrenheit.
-                return
-            if max_temp > min_temp:
-                synced_value = round((float(temp) - min_temp) / (max_temp - min_temp) * 100)
-            else:
-                synced_value = 0.0
-    elif domain == "media_player":
-        vol = state.attributes.get("volume_level")
-        if vol is not None:
-            synced_value = round(float(vol) * 100)
-    elif domain == "cover":
-        pos = state.attributes.get("current_position")
-        if pos is not None:
-            synced_value = round(float(pos))
-        # Open/close-only cover with no position (e.g. a garage door): show
-        # open/closed as a full/empty ring. Display only — the bank is
-        # passive. Leave the gauge alone while it is moving; the settled state
-        # syncs it. A cover that CAN take a position but isn't reporting one
-        # keeps its gauge — a guessed 100 would send it to ~98% on the next
-        # detent.
-        elif cover_is_open_close_only(state):
-            if state.state == "open":
-                synced_value = 100.0
-            elif state.state == "closed":
-                synced_value = 0.0
-    elif domain in STATEFUL_PASSIVE_DOMAINS:
-        # Switch / input_boolean: display only (passive bank) — full ring
-        # when on, off when off. Unknown/unavailable leave the gauge alone.
-        if state.state == "on":
-            synced_value = 100.0
-        elif state.state == "off":
-            synced_value = 0.0
-    elif domain in ("input_number", "number"):
-        try:
-            raw = float(state.state)
-        except (ValueError, TypeError):
-            raw = None
-        if raw is not None:
-            try:
-                min_val = float(state.attributes.get("min", 0))
-                max_val = float(state.attributes.get("max", 100))
-            except (ValueError, TypeError):
-                return
-            if max_val != min_val:
-                synced_value = round((raw - min_val) / (max_val - min_val) * 100)
-            else:
-                synced_value = 0.0
+                raw = None
+            if raw is not None:
+                try:
+                    min_val = float(state.attributes.get("min", 0))
+                    max_val = float(state.attributes.get("max", 100))
+                except (ValueError, TypeError):
+                    return
+                if max_val != min_val:
+                    synced_value = round((raw - min_val) / (max_val - min_val) * 100)
+                else:
+                    synced_value = 0.0
+    except (TypeError, ValueError, OverflowError):
+        # OverflowError: round() of an infinite value; NaN raises ValueError.
+        _LOGGER.debug("Pivot sync: %s has a value that is not a number: %s", entity_id, state)
+        return
 
     _LOGGER.debug("Pivot sync: %s (%s) state=%s -> %s", entity_id, domain, state.state, synced_value)
 
