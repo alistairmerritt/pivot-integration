@@ -74,7 +74,7 @@
     "text.{suffix}_bank_4_configured_color"
   ],
   "suffix_sensor": "Pivot device suffix",
-  "version": "0.0.37",
+  "version": "0.0.38",
   "writes": [
     {
       "action": "number.set_value",
