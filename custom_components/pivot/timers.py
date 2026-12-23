@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import re
 import time
 from dataclasses import dataclass
 from datetime import timedelta
@@ -61,6 +60,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
 from .announcements import do_tts
+from .compat import firmware_version
 from .const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_SUFFIX,
@@ -90,23 +90,12 @@ GAUGE_INTERVAL = timedelta(seconds=30)
 # The firmware ignores bank values from Home Assistant for about a second
 # after the knob last moved, so a correction is sent after that.
 KNOB_SETTLE_SECS = 1.5
-# Home Assistant shows Pivot firmware's version as "0.0.35 (ESPHome 2026.11.2)".
-_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)\.(\d+)")
 # After the Voice PE reconnects, its timers are sent to it again at these
 # delays: it only takes them once Home Assistant's voice connection to it is
 # back, and drops its old copies at that moment (firmware 0.0.36+).
 RESEND_DELAYS: tuple[float, ...] = (3.0, 10.0, 30.0)
 # Fired when automations are reloaded (homeassistant.components.automation).
 EVENT_AUTOMATION_RELOADED = "automation_reloaded"
-
-
-def firmware_version(sw_version: str | None) -> tuple[int, int, int] | None:
-    """Parse the firmware version Home Assistant shows for the device."""
-    match = _VERSION_RE.match(sw_version or "")
-    if match is None:
-        return None
-    major, minor, patch = (int(g) for g in match.groups())
-    return major, minor, patch
 
 
 def timer_total_signal(entry: ConfigEntry) -> str:

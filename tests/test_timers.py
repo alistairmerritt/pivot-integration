@@ -451,7 +451,10 @@ async def test_documented_control_phrases(rig):
     [
         ("0.0.35 (ESPHome 2026.11.2)", (0, 0, 35)),
         ("0.0.35", (0, 0, 35)),
-        ("2026.11.2 (Nov 30 2026, 10:00:00)", (2026, 11, 2)),
+        # Firmware without an ESPHome `project:` (Pivot before v0.0.30) shows
+        # ESPHome's own version and build time. That is not a firmware
+        # version: read as one, 2026.11.2 counted as newer than any Pivot.
+        ("2026.11.2 (Nov 30 2026, 10:00:00)", None),
         ("dev", None),
         ("", None),
         (None, None),

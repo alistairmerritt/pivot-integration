@@ -14,6 +14,7 @@ from homeassistant.helpers.typing import ConfigType
 from .bank_control import setup_bank_control_listener
 from .button import setup_button_event_listener
 from .cards import async_register_frontend
+from .compat import firmware_issue_id, setup_firmware_check
 from .const import (
     CONF_ANNOUNCEMENTS,
     CONF_DEVICE_SUFFIX,
@@ -176,6 +177,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
 
     # Raise a Repairs issue if the entry is linked to a device it cannot hear.
     data.unsubs.extend(setup_link_check(hass, entry, data.sync_contexts))
+    # ... or to a device whose firmware this release doesn't work with.
+    data.unsubs.extend(setup_firmware_check(hass, entry))
 
     # Set passive banks on startup so firmware cache is correct after HA
     # restarts: stateless ones (scene/script) to zero, stateful ones (switch,
@@ -246,3 +249,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> No
     """Clean up when a Pivot config entry is deleted."""
     ir.async_delete_issue(hass, DOMAIN, link_issue_id(entry))
     ir.async_delete_issue(hass, DOMAIN, legacy_issue_id(entry))
+    ir.async_delete_issue(hass, DOMAIN, firmware_issue_id(entry))

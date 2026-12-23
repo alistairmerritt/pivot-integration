@@ -112,6 +112,10 @@
     "old_timer_automations": {
       "title": "Remove the old Pivot timer automations",
       "description": "Pivot now runs the timer itself, on the Voice PE's own Home Assistant timers, so the automations made from the **Pivot - Timer Control** and **Pivot - Timer - Voice** blueprints are no longer needed. While they are switched on they would act on every press and voice command alongside Pivot, so Pivot leaves the timer to them until they are gone.\n\nDelete these automations under **Settings → Automations & scenes**: {automations}. You can then delete the two blueprints too.\n\nThis message clears itself once they are removed or switched off."
+    },
+    "firmware_unsupported": {
+      "title": "{name} needs newer Pivot firmware",
+      "description": "**{name}** is running {found}. This version of the Pivot integration needs Pivot firmware v{minimum} or later on the Voice PE: with anything else, parts of Pivot don't work properly — the knob can do nothing, or a finished timer can stay on the LED ring.\n\nTo fix it, open **ESPHome Device Builder**, select this device and choose **Install**. Its device YAML should say `ref: stable` under `packages:`. If you haven't installed Pivot firmware on this Voice PE yet, follow **Getting Started** first.\n\nThis message clears itself once the device reports a supported version."
     }
   },
   "services": {

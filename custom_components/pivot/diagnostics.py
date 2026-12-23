@@ -15,6 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .button import get_button_event_entity
+from .compat import MIN_FIRMWARE, check_firmware, version_text
 from .const import CONF_DEVICE_ID, CONF_DEVICE_SUFFIX
 from .device_sync import SYNC_ACTION, SYNC_ACTION_V2, live_esphome_name
 
@@ -40,7 +41,9 @@ async def async_get_config_entry_diagnostics(
     device_id = entry.data.get(CONF_DEVICE_ID)
 
     device_info: dict[str, Any] | None = None
-    if device_id and (device := dr.async_get(hass).async_get(device_id)) is not None:
+    device = dr.async_get(hass).async_get(device_id) if device_id else None
+    firmware = check_firmware(device)
+    if device is not None:
         # getattr: Home Assistant 2026.10+ can hand back a child device entry,
         # which has none of these fields.
         device_info = {
@@ -74,6 +77,12 @@ async def async_get_config_entry_diagnostics(
         },
         "suffix": suffix,
         "linked_device": device_info,
+        # Whether the device's firmware is one this release works with.
+        "firmware": {
+            "status": firmware.status,
+            "found": firmware.found,
+            "minimum": version_text(MIN_FIRMWARE),
+        },
         "esphome_node_name": node,
         "sync_actions_registered": actions,
         "button_event_entity": _state(
