@@ -37,6 +37,7 @@ from .entity_mappings import (
     bank_value_held_at_zero,
     sync_value_from_entity,
 )
+from .identity import mismatch_issue_id, setup_identity_check, shared_issue_id
 from .link_check import link_issue_id, setup_link_check
 from .mirror import setup_mirror_listeners
 from .services import async_setup_services
@@ -179,6 +180,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> boo
     data.unsubs.extend(setup_link_check(hass, entry, data.sync_contexts))
     # ... or to a device whose firmware this release doesn't work with.
     data.unsubs.extend(setup_firmware_check(hass, entry))
+    # ... or whose firmware uses another suffix, or shares this one.
+    data.unsubs.extend(setup_identity_check(hass, entry))
 
     # Set passive banks on startup so firmware cache is correct after HA
     # restarts: stateless ones (scene/script) to zero, stateful ones (switch,
@@ -250,3 +253,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: PivotConfigEntry) -> No
     ir.async_delete_issue(hass, DOMAIN, link_issue_id(entry))
     ir.async_delete_issue(hass, DOMAIN, legacy_issue_id(entry))
     ir.async_delete_issue(hass, DOMAIN, firmware_issue_id(entry))
+    ir.async_delete_issue(hass, DOMAIN, mismatch_issue_id(entry))
+    ir.async_delete_issue(hass, DOMAIN, shared_issue_id(entry))

@@ -18,6 +18,7 @@ from .button import get_button_event_entity
 from .compat import MIN_FIRMWARE, check_firmware, version_text
 from .const import CONF_DEVICE_ID, CONF_DEVICE_SUFFIX
 from .device_sync import SYNC_ACTION, SYNC_ACTION_V2, live_esphome_name
+from .identity import reported_suffix
 
 
 def _state(hass: HomeAssistant, entity_id: str | None) -> dict[str, Any] | None:
@@ -76,6 +77,9 @@ async def async_get_config_entry_diagnostics(
             "options": dict(entry.options),
         },
         "suffix": suffix,
+        # The suffix the firmware was built with (Pivot firmware 0.0.38+);
+        # anything but `suffix` means the knob can't reach Pivot's entities.
+        "firmware_suffix": reported_suffix(hass, device_id),
         "linked_device": device_info,
         # Whether the device's firmware is one this release works with.
         "firmware": {

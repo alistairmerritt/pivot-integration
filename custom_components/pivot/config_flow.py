@@ -34,6 +34,7 @@ from .const import (
 from .const import (
     entity_id as make_entity_id,
 )
+from .identity import reported_suffix
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -257,6 +258,8 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._esphome_device_name: str | None = None
         self._device_suffix: str | None = None
         self._friendly_name: str | None = None
+        # The suffix the device's firmware reports (Pivot firmware 0.0.38+).
+        self._firmware_suffix: str | None = None
         self._pending_entry_data: dict = {}
 
     # ------------------------------------------------------------------
@@ -287,7 +290,11 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if not esphome_name:
                     errors[CONF_DEVICE_ID] = "cannot_read_device_name"
                 else:
-                    suffix = make_suffix(esphome_name)
+                    # The firmware's own suffix when it reports one: the
+                    # ESPHome name is only a guess, and a wrong guess left
+                    # the knob writing to entities that don't exist.
+                    self._firmware_suffix = reported_suffix(self.hass, device_id)
+                    suffix = self._firmware_suffix or make_suffix(esphome_name)
                     if _suffix_in_use(self.hass, suffix):
                         errors[CONF_DEVICE_ID] = "suffix_collision"
                     else:
@@ -325,6 +332,8 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors[CONF_DEVICE_SUFFIX] = "suffix_required"
                 elif _suffix_in_use(self.hass, suffix):
                     errors[CONF_DEVICE_SUFFIX] = "suffix_collision"
+                elif self._firmware_suffix and suffix != self._firmware_suffix:
+                    errors[CONF_DEVICE_SUFFIX] = "suffix_not_firmware"
                 else:
                     self._device_suffix = suffix
                     return await self.async_step_options()
@@ -340,6 +349,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
             description_placeholders={
                 "device_name": self._friendly_name,
+                "firmware": self._firmware_suffix or "",
             },
         )
 
@@ -415,6 +425,11 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
+        placeholders = {
+            "suffix": entry.data.get(CONF_DEVICE_SUFFIX, ""),
+            "entry": entry.data.get(CONF_DEVICE_SUFFIX, ""),
+            "firmware": "",
+        }
         esphome_devices = _get_esphome_devices(self.hass)
         if not esphome_devices:
             return self.async_abort(reason="no_esphome_devices")
@@ -433,8 +448,14 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors[CONF_DEVICE_ID] = "device_not_found"
             else:
                 esphome_name = _get_esphome_device_name(self.hass, device)
+                firmware_suffix = reported_suffix(self.hass, device_id)
                 if not esphome_name:
                     errors[CONF_DEVICE_ID] = "cannot_read_device_name"
+                elif firmware_suffix and firmware_suffix != entry.data.get(CONF_DEVICE_SUFFIX):
+                    # Reconfigure keeps the suffix, so a device built with
+                    # another one would reach none of this entry's entities.
+                    errors[CONF_DEVICE_ID] = "device_suffix_differs"
+                    placeholders["firmware"] = firmware_suffix
                 else:
                     _move_pivot_device(self.hass, entry, device_id)
                     return self.async_update_reload_and_abort(
@@ -470,9 +491,7 @@ class PivotConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=vol.Schema({device_key: vol.In(labels)}),
             errors=errors,
-            description_placeholders={
-                "suffix": entry.data.get(CONF_DEVICE_SUFFIX, ""),
-            },
+            description_placeholders=placeholders,
         )
 
     @staticmethod

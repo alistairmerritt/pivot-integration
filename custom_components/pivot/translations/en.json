@@ -12,7 +12,9 @@
       "must_confirm_firmware": "You must confirm the device is running Pivot firmware before continuing.",
       "suffix_collision": "This device suffix is already in use by another Pivot entry. Choose a different suffix.",
       "suffix_required": "A device suffix is required.",
-      "device_in_use": "That device is already used by another Pivot entry."
+      "device_in_use": "That device is already used by another Pivot entry.",
+      "suffix_not_firmware": "The firmware on this device uses the suffix {firmware}. Enter that, or change device_suffix in the device's YAML and install it first.",
+      "device_suffix_differs": "The firmware on that device uses the suffix {firmware}, but this entry uses {entry}. Choose the device built with {entry}, or change its device_suffix and install it first."
     },
     "step": {
       "user": {
@@ -24,7 +26,7 @@
       },
       "confirm": {
         "title": "Confirm firmware and device suffix",
-        "description": "Confirm that **{device_name}** is running Pivot firmware, then review the device suffix. The suffix is used to build entity IDs — it must match what the firmware expects.",
+        "description": "Confirm that **{device_name}** is running Pivot firmware, then review the device suffix. The suffix is used to build entity IDs — it must match what the firmware expects. Pivot firmware v0.0.38 and later reports its suffix, and it is filled in for you.",
         "data": {
           "firmware_confirmed": "Device is running Pivot firmware",
           "device_suffix": "Device suffix"
@@ -63,7 +65,7 @@
       },
       "reconfigure": {
         "title": "Change the linked device",
-        "description": "Choose the ESPHome device this Pivot entry controls. Use this if the VPE was added to Home Assistant again (for example after re-adopting it in ESPHome) and pressing the button stopped working.\n\nPick the device whose button is available — devices marked **(unavailable)** are offline or old copies, and **(no button)** are other ESPHome devices.\n\nOnly the link changes. The suffix (**{suffix}**), bank assignments and settings are kept, so the firmware on the device you choose must use the same `device_suffix`.\n\nAfterwards, update anything that points at the old device's button entity directly — the **Button event entity** input of the Pivot Timer automation, and any automation of your own that triggers on it. Automations using the `pivot_button_press` event need no change.",
+        "description": "Choose the ESPHome device this Pivot entry controls. Use this if the VPE was added to Home Assistant again (for example after re-adopting it in ESPHome) and pressing the button stopped working.\n\nPick the device whose button is available — devices marked **(unavailable)** are offline or old copies, and **(no button)** are other ESPHome devices.\n\nOnly the link changes. The suffix (**{suffix}**), bank assignments and settings are kept, so the firmware on the device you choose must use the same `device_suffix`.\n\nAfterwards, update any automation of your own that triggers on the old device's button entity directly. Automations using the `pivot_button_press` event need no change.",
         "data": {
           "device_id": "ESPHome device"
         }
@@ -116,6 +118,14 @@
     "firmware_unsupported": {
       "title": "{name} needs newer Pivot firmware",
       "description": "**{name}** is running {found}. This version of the Pivot integration needs Pivot firmware v{minimum} or later on the Voice PE: with anything else, parts of Pivot don't work properly — the knob can do nothing, or a finished timer can stay on the LED ring.\n\nTo fix it, open **ESPHome Device Builder**, select this device and choose **Install**. Its device YAML should say `ref: stable` under `packages:`. If you haven't installed Pivot firmware on this Voice PE yet, follow **Getting Started** first.\n\nThis message clears itself once the device reports a supported version."
+    },
+    "suffix_mismatch": {
+      "title": "{name}: the firmware uses a different device suffix",
+      "description": "The firmware on **{name}** was built with `device_suffix: {firmware}`, but this Pivot entry uses `{entry}`. The firmware finds Pivot's entities by its suffix, so turning the knob, switching banks and changing settings do nothing (the button still works).\n\nTo fix it, either:\n\n- change `device_suffix` in this device's YAML in **ESPHome Device Builder** to `{entry}` and choose **Install**, or\n- delete this Pivot entry and add the device again: Pivot then fills in `{firmware}` for you.\n\nThis message clears itself once the two match."
+    },
+    "suffix_shared": {
+      "title": "Two Voice PEs use the device suffix {suffix}",
+      "description": "**{name}** and **{other}** were both built with `device_suffix: {suffix}`. Both dials then write to, and show, the same Pivot entities: turning one moves the other's banks.\n\nGive one of them a different `device_suffix` in its YAML in **ESPHome Device Builder**, choose **Install**, and add it to Pivot as a separate device.\n\nThis message clears itself once only one Voice PE reports this suffix."
     }
   },
   "services": {
